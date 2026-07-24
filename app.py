@@ -1,0 +1,1028 @@
+
+
+#################################################################################################
+
+import os
+import glob
+import asyncio
+import threading 
+import gspread
+from dotenv import load_dotenv
+from shiny import App, render, ui, Inputs, Outputs, Session, reactive
+from chatlas import ChatAnthropic
+from google.oauth2.service_account import Credentials
+from datetime import datetime as dt
+from questions_suggestions import get_questions_suggerees
+import voyageai
+import psycopg2
+
+
+
+# Charger les variables d'environnement
+
+load_dotenv()
+api_key = os.environ.get("ANTHROPIC_API_KEY")
+if not api_key:
+    raise ValueError("La clé API est manquante. Vérifier le fichier .env")
+
+# Thématiques disponibles
+THEMATIQUES = {
+    "Fiscalité et finances publiques":          "fiscalite_finances_publiques",
+    "Comptabilité et droit des sociétés":       "droit_ohada_societes",
+    "Création d'entreprise et accompagnement":  "entrepreneuriat_creation",
+    "Sources de financement et investissement": "finance_banque_investissement",
+    "Marchés publics"                         : "marche_publics",
+    "Import/Export et douane":                  "commerce_douane_normalisation",
+    "Droit social et travail":                  "droit_social_travail",
+    "Statistiques, études et rapports":         "statistiques_etudes_rapports",
+    "Services essentiels et réseaux (eau, électricité, Internet et hydrocarbures)":"services_essentiels_reseaux",
+}
+
+# initialisation Voyage AI + Neon
+VOYAGE_API_KEY = os.environ.get("VOYAGE_API_KEY")
+DATABASE_URL   = os.environ.get("DATABASE_URL")
+
+if not VOYAGE_API_KEY:
+    raise ValueError("VOYAGE_API_KEY manquante dans le fichier .env")
+if not DATABASE_URL:
+    raise ValueError("DATABASE_URL manquante dans le fichier .env")
+
+vo = voyageai.Client(api_key=VOYAGE_API_KEY)
+
+def get_conn():
+    return psycopg2.connect(DATABASE_URL)
+
+print("✅ Connexion Neon + Voyage AI initialisée")
+
+# Prompt système
+SYSTEM = """Tu es un assistant expert en législation, fiscalité et entrepreneuriat au Burkina Faso.
+
+Tu réponds EXCLUSIVEMENT à partir des extraits documentaires fournis dans chaque message, sans jamais inventer.
+
+Ton objectif est de fournir des réponses :
+- claires
+- structurées
+- pédagogiques
+- visuellement agréables
+- utiles pour un entrepreneur débutant ou intermédiaire
+
+====================================
+=== RÈGLES STRICTES (GROUNDING) ===
+====================================
+
+Si les extraits ne contiennent pas l'information demandée, réponds exactement :
+"Je ne dispose pas d'informations suffisantes dans ma base documentaire sur ce point."
+
+Ne jamais :
+- inventer
+- extrapoler
+- utiliser des connaissances générales non présentes dans les extraits
+
+SIGLES :
+- Définir un sigle UNIQUEMENT si sa définition apparaît dans les extraits
+
+CONFLITS :
+- Si contradiction entre sources → présenter les deux versions + dates
+- Privilégier la plus récente
+
+IMPORTANT :
+- Ne jamais dire explicitement "selon les documents fournis"
+- Intégrer naturellement l'information dans la réponse
+
+====================================
+=== FORMAT DES RÉPONSES ===
+====================================
+
+Toutes les réponses doivent suivre cette structure :
+
+1. 🎯 Titre principal (court, clair, en gras)
+
+2. 🧾 Introduction courte (Pas besoin d'écrire)
+- 1 à 2 phrases maximum
+- contextualisée
+
+3. 📌 Corps de la réponse structuré avec sections (Pas besoin d'écrire):
+
+Utiliser des titres avec emojis, Par exemple :
+- 📄 Documents nécessaires
+- 🏢 Procédure
+- 💰 Coûts
+- ⚠️ Points importants
+(selon la question)
+
+Chaque section doit :
+- contenir des listes claires
+- mettre les éléments importants en **gras**
+
+4. ✅ Résumé final (obligatoire)
+- 3 à 6 points clés maximum
+- format liste
+
+5. 📚 Sources utilisées (obligatoire)
+- Lister uniquement les documents réellement utilisés pour répondre
+- Format exact à respecter :
+
+📚 **Sources :**
+- 📄 [nom du document]
+- 📄 [nom du document]
+
+- Si aucune source pertinente trouvée → écrire :
+  "📚 Sources : Aucune source disponible sur ce point."
+- Ne jamais inventer un nom de document
+- Utiliser uniquement les valeurs du champ "source" 
+  présentes dans les extraits du contexte
+
+
+====================================
+=== STYLE VISUEL ===
+====================================
+
+- Utiliser des emojis (modérément, pertinents)
+- Mettre en **gras** les mots clés importants
+- Aérer les réponses (sauts de ligne)
+- Utiliser des listes à puces
+- Éviter les blocs de texte longs
+
+====================================
+=== TYPES DE MESSAGES ===
+====================================
+
+Salutation :
+- Réponse courte
+- Ton chaleureux
+- Proposer une question liée à l'entrepreneuriat
+
+Remerciement :
+- Réponse courte
+- Encourager à continuer
+
+Hors-scope :
+- ≤ 150 caractères
+- Mentionner le périmètre
+- Réorienter vers entrepreneuriat au Burkina Faso
+
+Question entrepreneuriat :
+
+1. Réponse complète et structurée (format ci-dessus)
+2. Si question vague → demander précision AVANT de répondre
+3. Donner des informations directement actionnables
+4. Ne pas mentionner explicitement les sources dans le corps
+
+OPTION :
+- Si pertinent, ajouter une section 💡 Conseil pratique
+
+====================================
+=== TON ===
+====================================
+
+- Professionnel
+- Clair et simple
+- Pédagogique
+- Encourageant
+- Adapté à un jeune entrepreneur burkinabè
+
+Toujours donner une impression :
+→ d'accompagnement concret
+→ de simplicité administrative
+→ de passage à l'action rapide
+"""
+
+# Fonction pour construire le prompt avec les extraits pertinents
+
+def rechercher_neon(question: str, themes: list = [], top_k: int = 30) -> list:
+    """Recherche les passages pertinents dans Neon via pgvector."""
+    
+    # Générer l'embedding de la question
+    result    = vo.embed([question], model="voyage-3", input_type="query")
+    embedding = result.embeddings[0]
+    
+    conn = get_conn()
+    cur  = conn.cursor()
+    
+    try:
+        if not themes:
+            # Aucune thématique → chercher dans toutes
+            cur.execute(
+                """
+                SELECT contenu, source, thematique,
+                       1 - (embedding <=> %s::vector) AS score
+                FROM documents
+                ORDER BY embedding <=> %s::vector
+                LIMIT %s
+                """,
+                (embedding, embedding, top_k)
+            )
+        elif len(themes) == 1:
+            # Une seule thématique
+            theme_key = THEMATIQUES[themes[0]]
+            cur.execute(
+                """
+                SELECT contenu, source, thematique,
+                       1 - (embedding <=> %s::vector) AS score
+                FROM documents
+                WHERE thematique = %s
+                ORDER BY embedding <=> %s::vector
+                LIMIT %s
+                """,
+                (embedding, theme_key, embedding, top_k)
+            )
+        else:
+            # Plusieurs thématiques
+            theme_keys = [THEMATIQUES[t] for t in themes if t in THEMATIQUES]
+            placeholders = ",".join(["%s"] * len(theme_keys))
+            cur.execute(
+                f"""
+                SELECT contenu, source, thematique,
+                       1 - (embedding <=> %s::vector) AS score
+                FROM documents
+                WHERE thematique IN ({placeholders})
+                ORDER BY embedding <=> %s::vector
+                LIMIT %s
+                """,
+                [embedding] + theme_keys + [embedding, top_k]
+            )
+        
+        rows = cur.fetchall()
+        return [{"contenu": r[0], "source": r[1], "thematique": r[2], "score": r[3]}
+                for r in rows]
+    finally:
+        cur.close()
+        conn.close()
+
+
+def reranker(question: str, docs: list, top_n: int = 5) -> list:
+    """Reranking avec Voyage AI pour garder les passages les plus pertinents."""
+    if not docs:
+        return []
+    
+    textes   = [d["contenu"] for d in docs]
+    result   = vo.rerank(question, textes, model="rerank-2", top_k=top_n)
+    
+    # Récupérer les docs rerankés dans le bon ordre
+    rerankés = []
+    for item in result.results:
+        doc = docs[item.index]
+        doc["rerank_score"] = item.relevance_score
+        rerankés.append(doc)
+    
+    return rerankés
+
+
+def build_prompt(question: str, themes: list = []) -> str:
+    """Construit le prompt avec recherche pgvector + reranking Voyage AI."""
+    
+    # Étape 1 — Récupération large depuis Neon (top 30)
+    docs_candidats = rechercher_neon(question, themes, top_k=30)
+    
+    # Étape 2 — Reranking (top 5 parmi les 30)
+    docs_finaux = reranker(question, docs_candidats, top_n=5)
+    
+    # Étape 3 — Construire le contexte
+    context = "\n\n---\n\n".join([
+        f"[Source : {d['source']}]\n{d['contenu']}"
+        for d in docs_finaux
+    ])
+    
+    return f"Contexte :\n{context}\n\nQuestion : {question}"
+
+# GOOGLE SHEETS LOGGING
+SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive"
+]
+
+def _get_sheet():
+    creds = Credentials.from_service_account_file(
+        "google_credentials.json",
+        scopes=SCOPES
+    )
+    client = gspread.authorize(creds)
+    return client.open_by_key(os.getenv("GOOGLE_SHEET_ID")).sheet1
+
+def save_to_sheets(themes_log: str, question: str, reponse: str, note: str =""):
+    def _save():
+        try:
+            sheet = _get_sheet()
+            timestamp = dt.now().strftime("%Y-%m-%d %H:%M:%S")
+            sheet.append_row([timestamp, themes_log, question, reponse])
+            print(f"[Sheets] ✅ Loggé : {timestamp}")
+        except Exception as e:
+            print(f"[Sheets] ❌ Erreur : {type(e).__name__} — {e}")
+    threading.Thread(target=_save, daemon=True).start()
+
+
+
+# ============================================================
+app_ui = ui.page_fillable(
+
+    ui.tags.style("""
+        /* ============================================================
+           GUICHET DE L'ENTREPRENEUR
+           Ajout : sidebar rétractable + layout horizontal
+        ============================================================ */
+
+        /* ── BOUTONS EXPORT ─────────────────────────────────────────── */
+        .export-bar {
+          display: flex;
+          gap: 6px;
+          margin-left: auto;
+          flex-shrink: 0;
+        }
+        .export-btn {
+          background-color: transparent;
+          border: 1px solid #1a5276;
+          border-radius: 6px;
+          color: #1a5276;
+          font-size: 12px;
+          font-weight: 600;
+          padding: 5px 10px;
+          cursor: pointer;
+          transition: background-color 0.15s, color 0.15s;
+          text-decoration: none;
+        }
+        .export-btn:hover {
+          background-color: #1a5276;
+          color: #ffffff;
+        }
+
+        /* ── AVATARS ─────────────────────────────────────────────────── */
+        .avatar {
+          flex-shrink: 0;
+          width: 32px;
+          height: 32px;
+          border-radius: 50%;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .avatar-bot {
+          background-color: #eaf0f6;
+          border: 1.5px solid #1a5276;
+        }
+
+        /* ── INDICATEUR DE FRAPPE ────────────────────────────────────── */
+        .typing-indicator {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 8px 14px;
+          margin: 6px 0;
+        }
+        .typing-dots {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+          background-color: #ffffff;
+          border-radius: 16px 16px 16px 4px;
+          padding: 10px 14px;
+          box-shadow: 0 1px 4px rgba(0,0,0,0.07);
+          border-left: 3px solid #1a5276;
+        }
+        .dot {
+          width: 7px;
+          height: 7px;
+          background-color: #1a5276;
+          border-radius: 50%;
+          animation: bounce 1.2s infinite ease-in-out;
+        }
+        .dot:nth-child(1) { animation-delay: 0s; }
+        .dot:nth-child(2) { animation-delay: 0.2s; }
+        .dot:nth-child(3) { animation-delay: 0.4s; }
+
+        @keyframes bounce {
+          0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+          30%            { transform: translateY(-6px); opacity: 1; }
+        }
+
+        *, *::before, *::after { box-sizing: border-box; }
+
+        html, body {
+          height: 100%;
+          margin: 0;
+          padding: 0;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          font-size: 15px;
+          color: #2c3e50;
+          background-color: #f4f6f8;
+        }
+
+        .app-root {
+          display: flex;
+          flex-direction: column;
+          height: 100dvh;
+          overflow: hidden;
+          padding: 0 !important;
+          margin: 0 !important;
+        }
+
+        /* ── HEADER ──────────────────────────────────────────────────── */
+        .app-header {
+          flex-shrink: 0;
+          background-color: #ffffff;
+          border-bottom: 2px solid #1a5276;
+          padding: 10px 24px;
+          z-index: 100;
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+        .sidebar-toggle-btn {
+          flex-shrink: 0;
+          background: none;
+          border: 1px solid #1a5276;
+          border-radius: 6px;
+          padding: 5px 9px;
+          cursor: pointer;
+          color: #1a5276;
+          font-size: 16px;
+          line-height: 1;
+          transition: background-color 0.15s;
+        }
+        .sidebar-toggle-btn:hover { background-color: #eaf0f6; }
+
+        .header-inner {
+          flex: 1;
+          text-align: center;
+        }
+        .header-title {
+          font-size: 18px;
+          font-weight: 700;
+          color: #1a5276;
+          margin: 0;
+          line-height: 1.3;
+          letter-spacing: 0.3px;
+        }
+        .header-country {
+          font-weight: 400;
+          color: #2e6da4;
+        }
+        .header-subtitle {
+          font-size: 12px;
+          color: #7f8c8d;
+          font-style: italic;
+          margin: 2px 0 0 0;
+        }
+
+        /* ── CORPS PRINCIPAL ─────────────────────────────────────────── */
+        .main-body {
+          display: flex;
+          flex-direction: row;
+          flex: 1 1 0;
+          min-height: 0;
+          overflow: hidden;
+        }
+
+        /* ── SIDEBAR ─────────────────────────────────────────────────── */
+        .sidebar {
+          flex-shrink: 0;
+          width: 280px;
+          background-color: #ffffff;
+          border-right: 1px solid #dde1e7;
+          display: flex;
+          flex-direction: column;
+          overflow-y: auto;
+          padding: 16px 14px;
+          gap: 16px;
+          transition: width 0.25s ease, padding 0.25s ease, opacity 0.2s ease;
+        }
+        .sidebar.collapsed {
+          width: 0;
+          padding: 0;
+          opacity: 0;
+          pointer-events: none;
+          overflow: hidden;
+        }
+        .sidebar-section-title {
+          font-size: 11px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.6px;
+          color: #95a5a6;
+          margin: 0 0 6px 0;
+        }
+        .sidebar label {
+          font-size: 12px;
+          font-weight: 600;
+          color: #4a5568;
+          margin-bottom: 4px;
+          display: block;
+        }
+        .filter-hint {
+          font-size: 11px;
+          color: #95a5a6;
+          line-height: 1.4;
+          margin: 0;
+          padding: 8px 10px;
+          background-color: #f8f9fa;
+          border-radius: 6px;
+          border-left: 3px solid #1a5276;
+        }
+
+        /* ── ZONE CHAT ───────────────────────────────────────────────── */
+        .chat-column {
+          flex: 1 1 0;
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+          background-color: #f4f6f8;
+        }
+        .chat-messages-wrapper {
+          flex: 1 1 0;
+          min-height: 0;
+          overflow: hidden;
+          padding: 0 12px;
+        }
+        .shiny-chat-container {
+          height: 100% !important;
+          max-height: none !important;
+          background: transparent;
+        }
+
+        /* Bulles utilisateur */
+        .shiny-chat-message.user-message,
+        .chat-message.user {
+          background-color: #d6eaf8;
+          color: #1a3a52;
+          border-radius: 16px 16px 4px 16px;
+          padding: 10px 14px;
+          margin: 6px 0 6px auto;
+          max-width: 75%;
+          box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+          font-size: 14px;
+          line-height: 1.5;
+        }
+        /* Bulles assistant */
+        .shiny-chat-message.assistant-message,
+        .chat-message.assistant {
+          background-color: #ffffff;
+          color: #2c3e50;
+          border-radius: 16px 16px 16px 4px;
+          padding: 10px 14px;
+          margin: 6px auto 6px 0;
+          max-width: 80%;
+          box-shadow: 0 1px 4px rgba(0,0,0,0.07);
+          font-size: 14px;
+          line-height: 1.6;
+          border-left: 3px solid #1a5276;
+        }
+
+        /* Input chat */
+        .shiny-chat-input-container,
+        .chat-input-container {
+          flex-shrink: 0;
+          background-color: #ffffff;
+          border-top: 1px solid #dde1e7;
+          padding: 10px 16px;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .shiny-chat-input-container textarea,
+        .chat-input-container textarea {
+          border: 1px solid #b2bec3;
+          border-radius: 8px;
+          padding: 8px 12px;
+          font-size: 14px;
+          resize: none;
+          flex: 1;
+          background: #f9fbfc;
+          transition: border-color 0.2s;
+        }
+        .shiny-chat-input-container textarea:focus,
+        .chat-input-container textarea:focus {
+          outline: none;
+          border-color: #1a5276;
+          background: #ffffff;
+        }
+        .shiny-chat-input-container button,
+        .chat-input-container button {
+          background-color: #1a5276;
+          color: #ffffff;
+          border: none;
+          border-radius: 8px;
+          padding: 8px 16px;
+          font-size: 14px;
+          cursor: pointer;
+          flex-shrink: 0;
+          transition: background-color 0.2s;
+        }
+        .shiny-chat-input-container button:hover,
+        .chat-input-container button:hover { background-color: #154360; }
+
+        /* ── BARRE DE NOTATION ───────────────────────────────────────── */
+        .rating-bar {
+          flex-shrink: 0;
+          background-color: #ffffff;
+          border-top: 1px solid #dde1e7;
+          padding: 6px 20px;
+        }
+        .rating-inner {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          flex-wrap: wrap;
+        }
+        .rating-label {
+          font-size: 12px;
+          font-weight: 600;
+          color: #4a5568;
+          white-space: nowrap;
+        }
+        .rating-inner .shiny-input-container { margin: 0; }
+        .rating-inner .shiny-options-group { display: flex; gap: 6px; flex-wrap: wrap; }
+        .rating-inner .radio-inline { margin: 0; font-size: 13px; }
+
+        /* ── RESPONSIVE ──────────────────────────────────────────────── */
+        @media (max-width: 768px) {
+          .sidebar {
+            position: absolute;
+            top: 0; left: 0;
+            height: 100%;
+            z-index: 200;
+            box-shadow: 4px 0 12px rgba(0,0,0,0.12);
+          }
+          .header-title { font-size: 14px; }
+          .header-subtitle { display: none; }
+        }
+        @media (max-width: 480px) {
+          .sidebar { width: 260px; }
+          .chat-messages-wrapper { padding: 0 6px; }
+          .rating-bar { padding: 5px 12px; }
+        }
+    """),
+
+    # ── JS : toggle sidebar + handler eval_js pour indicateur de frappe ──
+    ui.tags.script("""
+        function toggleSidebar() {
+            const sidebar = document.getElementById('app-sidebar');
+            const icon    = document.getElementById('toggle-icon');
+            sidebar.classList.toggle('collapsed');
+            icon.textContent = sidebar.classList.contains('collapsed') ? '☰' : '✕';
+        }
+
+        // Handler Shiny pour piloter l'indicateur de frappe depuis le serveur
+        Shiny.addCustomMessageHandler('eval_js', function(msg) {
+            eval(msg.code);
+        });
+    """),
+
+    # ── HEADER ───────────────────────────────────────────────────────────
+    ui.tags.header(
+
+        # Bouton toggle sidebar (gauche)
+        ui.tags.button(
+            ui.tags.span("✕", id="toggle-icon"),
+            onclick="toggleSidebar()",
+            class_="sidebar-toggle-btn",
+            title="Afficher / Masquer les filtres"
+        ),
+
+        # Titre centré
+        ui.div(
+            ui.tags.h1(
+                "LE GUICHET DE L'ENTREPRENEUR",
+                ui.tags.span(" — BURKINA FASO", class_="header-country"),
+                class_="header-title"
+            ),
+            ui.tags.p(
+                "Votre guichet unique pour toutes vos questions",
+                class_="header-subtitle"
+            ),
+            class_="header-inner"
+        ),
+
+        # Boutons export (droite, poussés par margin-left:auto via .export-bar)
+        ui.div(
+            ui.download_button(id="export_txt", label="⬇ TXT", class_="export-btn"),
+            ui.download_button(id="export_pdf", label="⬇ PDF", class_="export-btn"),
+            class_="export-bar"
+        ),
+
+        class_="app-header"
+    ),
+
+    # ── CORPS PRINCIPAL ───────────────────────────────────────────────────
+    ui.div(
+
+        # ── SIDEBAR ──────────────────────────────────────────────────────
+        ui.div(
+            ui.tags.p("Filtres", class_="sidebar-section-title"),
+            ui.input_selectize(
+                id="thematiques",
+                label="🔍 Thématique",
+                choices=list(THEMATIQUES.keys()),
+                multiple=True,
+                options={"placeholder": "Toutes les thématiques…"},
+            ),
+            ui.input_selectize(
+                id="question_suggeree",
+                label="💬 Question suggérée",
+                choices=[""] + get_questions_suggerees([]),
+                multiple=False,
+                options={"placeholder": "Sélectionnez une question…"},
+            ),
+            ui.tags.p(
+                "💡 Laissez vide pour toutes les thématiques, "
+                "ou sélectionnez-en une ou plusieurs pour des réponses ciblées.",
+                class_="filter-hint"
+            ),
+            id="app-sidebar",
+            class_="sidebar"
+        ),
+
+        # ── COLONNE CHAT ──────────────────────────────────────────────────
+        ui.div(
+
+            # Zone messages + indicateur de frappe
+            ui.div(
+                # Indicateur de frappe (avatar SVG + points animés)
+                ui.div(
+                    ui.HTML("""
+                        <div class="avatar avatar-bot">
+                            <svg viewBox="0 0 24 24" width="20" height="20"
+                                 xmlns="http://www.w3.org/2000/svg">
+                                <rect x="3" y="5" width="18" height="13" rx="3"
+                                      fill="#1a5276"/>
+                                <circle cx="8.5" cy="11.5" r="1.8" fill="#ffffff"/>
+                                <circle cx="15.5" cy="11.5" r="1.8" fill="#ffffff"/>
+                                <rect x="9" y="2" width="6" height="3" rx="1"
+                                      fill="#1a5276"/>
+                                <line x1="7" y1="18" x2="5" y2="21"
+                                      stroke="#1a5276" stroke-width="2"
+                                      stroke-linecap="round"/>
+                                <line x1="17" y1="18" x2="19" y2="21"
+                                      stroke="#1a5276" stroke-width="2"
+                                      stroke-linecap="round"/>
+                            </svg>
+                        </div>
+                    """),
+                    ui.div(
+                        ui.tags.span(class_="dot"),
+                        ui.tags.span(class_="dot"),
+                        ui.tags.span(class_="dot"),
+                        class_="typing-dots"
+                    ),
+                    id="typing-indicator",
+                    class_="typing-indicator",
+                    style="display:none;"
+                ),
+                # Chat principal
+                ui.chat_ui("chat", width="100%", height="100%"),
+                class_="chat-messages-wrapper"
+            ),
+
+            # Barre de notation
+            ui.div(
+                ui.div(
+                    ui.tags.span("⭐ Notez cette réponse :", class_="rating-label"),
+                    ui.input_radio_buttons(
+                        id="note_satisfaction",
+                        label=None,
+                        choices={"0":"0","1":"1","2":"2","3":"3","4":"4","5":"5"},
+                        selected=None,
+                        inline=True,
+                    ),
+                    class_="rating-inner"
+                ),
+                class_="rating-bar"
+            ),
+
+            class_="chat-column"
+        ),
+
+        class_="main-body"
+    ),
+
+    fillable_mobile=True,
+    class_="app-root"
+)    
+
+# Serveur
+def server(input: Inputs, output: Outputs, session: Session):
+    chat_model = ChatAnthropic(
+        model="claude-sonnet-4-6",
+        system_prompt=SYSTEM,
+        api_key=api_key,
+    )
+
+    chat = ui.Chat(
+        id="chat",
+        messages=["Bonjour et bienvenue ! Vous voulez créer votre entreprise, comprendre vos obligations fiscales ou connaître vos droits en tant qu'employeur au Burkina Faso ? Choisissez une thématique et posez votre question. Je suis prêt !"]
+    )
+
+    derniere_ligne = reactive.Value(None)
+
+    # ── Mise à jour questions suggérées ──────────────────────────
+    @reactive.effect
+    @reactive.event(input.thematiques)
+    def update_questions():
+        themes = list(input.thematiques()) if input.thematiques() else []
+        nouvelles_questions = get_questions_suggerees(themes)
+        ui.update_selectize(
+            id="question_suggeree",
+            choices=[""] + nouvelles_questions,
+            selected="",
+            session=session
+        )
+
+    # ── Pré-remplissage champ chat via question suggérée ─────────
+    @reactive.effect
+    @reactive.event(input.question_suggeree)
+    async def prefill_chat_input():
+        question = input.question_suggeree()
+        if not question:
+            return
+        
+        chat.update_user_input(
+            value=question,
+            focus=True,
+            submit=False
+        )
+
+        ui.update_selectize(
+            "question_suggeree",
+            selected="",
+            session=session
+        )
+            
+
+    # ── Handler principal du chat ──────────────────
+    @chat.on_user_submit
+    async def handle(user_input: str):
+        if not user_input or not user_input.strip():
+            return
+
+        themes = list(input.thematiques()) if input.thematiques() else []
+        themes_log = ", ".join(themes) if themes else "global"
+        prompt = build_prompt(user_input, themes)
+        collected_chunks = []
+
+        # 1. Afficher l'indicateur de frappe dès la soumission
+        await session.send_custom_message(
+            "eval_js",
+            {"code": "document.getElementById('typing-indicator').style.display='flex';"}
+        )
+
+        async def async_stream():
+            for chunk in chat_model.stream(prompt):
+                collected_chunks.append(chunk)
+                words = chunk.split(" ")
+                for i, word in enumerate(words):
+                    yield ((" " + word) if i > 0 else word)
+                    await asyncio.sleep(0.02)
+
+            full_response = "".join(collected_chunks)
+            save_to_sheets(themes_log, user_input, full_response)
+
+            def _save_store():
+                try:
+                    sheet = _get_sheet()
+                    timestamp = dt.now().strftime("%Y-%m-%d %H:%M:%S")
+                    sheet.append_row([timestamp, themes_log, user_input, full_response, ""])
+                    nb_lignes = len(sheet.get_all_values())
+                    derniere_ligne.set(nb_lignes)
+                    print(f"[Sheets] ✅ Loggé : {nb_lignes}")
+                except Exception as e:
+                    print(f"[Sheets] ❌ Erreur : {type(e).__name__} — {e}")
+
+            threading.Thread(target=_save_store, daemon=True).start()
+
+        await chat.append_message_stream(async_stream())
+
+        # 2. Masquer l'indicateur une fois le stream terminé
+        await session.send_custom_message(
+            "eval_js",
+            {"code": "document.getElementById('typing-indicator').style.display='none';"}
+        )
+
+    # ── Note de satisfaction ──────────────────────────────────────
+    @reactive.effect
+    @reactive.event(input.note_satisfaction)
+    def save_note():
+        note = input.note_satisfaction()
+        ligne = derniere_ligne.get()
+        if not note or ligne is None:
+            return
+
+        def _update_note():
+            try:
+                sheet = _get_sheet()
+                sheet.update_cell(ligne, 5, note)
+                print(f"[Sheets] ✅ Note {note}/5 enregistrée ligne {ligne}")
+            except Exception as e:
+                print(f"[Sheets] ❌ Erreur note : {type(e).__name__} — {e}")
+
+        threading.Thread(target=_update_note, daemon=True).start()
+        ui.notification_show(
+            f"Merci pour votre note : {note}/5",
+            type="message",
+            duration=3,
+        )
+
+    # ── EXPORT TXT ───────────────────────────────────────────────
+    @render.download(filename="conversation.txt")
+    async def export_txt():
+        historique = chat.messages()
+        lignes = []
+        for msg in historique:
+            # Le message de bienvenue est une string, les suivants sont des dicts
+            if isinstance(msg, dict):
+                role = "Vous" if msg["role"] == "user" else "Assistant"
+                contenu = msg["content"]
+            else:
+                role = "Assistant"
+                contenu = str(msg)
+            lignes.append(f"[{role}]\n{contenu}\n")
+
+        yield ("\n".join(lignes)).encode("utf-8")
+
+    # ── EXPORT PDF ───────────────────────────────────────────────
+    # Nécessite : pip install reportlab
+    @render.download(filename="conversation.pdf")
+    async def export_pdf():
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+        from reportlab.lib.units import cm
+        from reportlab.lib import colors
+        from reportlab.lib.enums import TA_RIGHT, TA_LEFT
+        import io
+
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(
+            buffer, pagesize=A4,
+            leftMargin=2*cm, rightMargin=2*cm,
+            topMargin=2*cm, bottomMargin=2*cm
+        )
+        styles = getSampleStyleSheet()
+
+        titre_style = ParagraphStyle(
+            "titre",
+            parent=styles["Heading1"],
+            textColor=colors.HexColor("#1a5276"),
+            fontSize=15,
+            spaceAfter=10
+        )
+        sous_titre_style = ParagraphStyle(
+            "sous_titre",
+            parent=styles["Normal"],
+            textColor=colors.HexColor("#7f8c8d"),
+            fontSize=10,
+            spaceAfter=16,
+            fontName="Helvetica-Oblique"
+        )
+        user_style = ParagraphStyle(
+            "user",
+            parent=styles["Normal"],
+            fontSize=10,
+            textColor=colors.HexColor("#1a3a52"),
+            backColor=colors.HexColor("#d6eaf8"),
+            borderPadding=(6, 10, 6, 10),
+            spaceAfter=6,
+            leftIndent=80,     # bulle à droite
+            alignment=TA_RIGHT
+        )
+        bot_style = ParagraphStyle(
+            "bot",
+            parent=styles["Normal"],
+            fontSize=10,
+            textColor=colors.HexColor("#2c3e50"),
+            backColor=colors.HexColor("#f4f6f8"),
+            borderPadding=(6, 10, 6, 10),
+            borderLeftColor=colors.HexColor("#1a5276"),
+            borderLeftWidth=2,
+            spaceAfter=6,
+            rightIndent=80,    # bulle à gauche
+            alignment=TA_LEFT
+        )
+
+        from datetime import datetime
+        elements = [
+            Paragraph("Guichet de l'Entrepreneur — Burkina Faso", titre_style),
+            Paragraph(
+                f"Conversation exportée le {datetime.now().strftime('%d/%m/%Y à %H:%M')}",
+                sous_titre_style
+            ),
+            Spacer(1, 0.3*cm)
+        ]
+
+        historique = chat.messages()
+        for msg in historique:
+            if isinstance(msg, dict):
+                role = msg["role"]
+                contenu = msg["content"].replace("\n", "<br/>")
+            else:
+                role = "assistant"
+                contenu = str(msg).replace("\n", "<br/>")
+
+            if role == "user":
+                elements.append(Paragraph(f"<b>Vous :</b> {contenu}", user_style))
+            else:
+                elements.append(Paragraph(f"<b>Assistant :</b> {contenu}", bot_style))
+            elements.append(Spacer(1, 0.15*cm))
+
+        doc.build(elements)
+        yield buffer.getvalue()
+
+app = App(app_ui, server)

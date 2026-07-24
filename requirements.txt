@@ -1,0 +1,14 @@
+# Toutes les dépendances nécessaires pour le projet
+shiny
+chatlas
+anthropic
+python-dotenv
+gspread
+google-auth
+google-auth-oauthlib
+google-auth-httplib2
+google-api-python-client
+voyageai
+psycopg2-binary
+reportlab
+python-docx

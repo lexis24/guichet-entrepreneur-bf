@@ -1,0 +1,221 @@
+
+# Banque de questions suggérées par thématique
+
+QUESTIONS_PAR_THEME = {
+    "fiscalite_finances_publiques": [
+        "Quel est le taux de TVA applicable au Burkina Faso ?",
+        "Comment déclarer et payer la TVA ?",
+        "Quels sont les impôts dus par une SARL ?",
+        "Quels sont les différents régime d'imposition pour les entreprises au Burkina Faso ?",
+        "Comment fonctionne le contrôle fiscal au Burkina Faso ?",
+        "Quelles sont les exonérations fiscales pour les PME ?",
+        "Comment calculer l'impôt sur les bénéfices industriels et commerciaux (BIC) ?",
+        "Quelles sont les obligations fiscales d'une entreprise nouvellement créée ?",
+        "Comment fonctionne la retenue à la source au Burkina Faso ?",
+        "Comment calculer la TVA pour une petite entreprise ?",
+        "Quelle est la différence entre impôt sur les sociétés et impôt synthétique ?",
+        "Comment se déroule un contrôle fiscal au Burkina Faso ?",
+        "Quels documents faut-il conserver en cas de vérification fiscale ?",
+        "Qu’est-ce que les prix de transfert ?",
+        "Comment déclarer les revenus d’une entreprise individuelle ?",
+        "Quels sont les avantages fiscaux prévus par le code des investissements ?",
+        "Comment fonctionne la retenue à la source ?",
+        "Quels impôts doivent payer les startups ?",
+        "Quelle est la différence entre TVA déductible et TVA collectée ?",
+        "Quelles sont les sanctions en cas de fraude fiscale ?",
+    ],
+    "droit_ohada_societes": [
+        "Quelles sont les formes juridiques d'entreprise prévues par l'OHADA ?",
+        "Comment rédiger les statuts d'une SARL ?",
+        "Quels sont les actes uniformes OHADA les plus importants pour un entrepreneur ?",
+        "Quelles sont les obligations comptables selon le SYSCOHADA ?",
+        "Comment fonctionne le Registre du Commerce et du Crédit Mobilier (RCCM) ?",
+        "Quels sont les droits et obligations des associés dans une SARL ?",
+        "Comment dissoudre une société selon l'Acte Uniforme OHADA ?",
+        "Quelles sont les règles de gouvernance d'une SA ?",
+        "Comment créer une SARL selon le droit OHADA ?",
+        "Quelle est la différence entre une SA et une SARL ?",
+        "Quels sont les documents nécessaires pour immatriculer une entreprise au RCCM ?",
+        "Quelles sont les règles de gouvernance d’une société anonyme ?",
+        "Comment rédiger les statuts d’une entreprise ?",
+        "Qu’est-ce que le SYSCOHADA révisé ?",
+        "Comment fonctionne une coopérative selon l’OHADA ?",
+        "Quels sont les avantages d’une entreprise individuelle ?",
+        "Comment modifier les statuts d’une société ?",
+        "Quelles sont les obligations comptables des entreprises ?",
+        "Comment fermer légalement une entreprise ?",
+
+    ],
+    "entrepreneuriat_creation": [
+        "Quelles sont les étapes pour créer une entreprise au Burkina Faso ?",
+        "Combien coûte la création d’une entreprise ?",
+        "Quel est le coût de création d'une SARL au Burkina Faso ?",
+        "Comment obtenir un numéro IFU ?",
+        "Quelles sont les formalités au CEFORE ?",
+        "Quels documents faut-il pour créer une entreprise individuelle ?",
+        "Comment bénéficier de la Charte des PME au Burkina Faso ?",
+        "Quelles sont les aides disponibles pour les femmes entrepreneures ?",
+        "Comment élaborer un business plan solide ?",
+        "Comment rédiger un business plan efficace ?",
+        "Quel statut juridique choisir pour une startup ?",
+        "Quels sont les secteurs porteurs pour entreprendre ?",
+        "Comment obtenir un financement pour son projet ?",
+        "Quelles aides existent pour les femmes entrepreneures ?",
+        "Comment enregistrer une entreprise au CEFORE ?",
+        "Comment transformer une idée en projet rentable ?",
+        "Quels sont les éléments clés d’une étude de marché ?",
+        "Comment lancer une activité avec un petit budget ?",
+        "Quels sont les risques fréquents lors de la création d’entreprise ?"
+    ],
+    "finance_banque_investissement": [
+        "Quels sont les avantages du Code des investissements au Burkina Faso ?",
+        "Comment obtenir un crédit bancaire pour une PME ?",
+        "Quels sont les fonds de garantie disponibles pour les entrepreneurs ?",
+        "Comment accéder aux financements du secteur minier ?",
+        "Quelles sont les conditions bancaires pour les entreprises ?",
+        "Comment fonctionne le leasing au Burkina Faso ?",
+        "Quels organismes financent les startups au Burkina Faso ?",
+        "Comment préparer un dossier de demande de financement ?",
+        "Comment obtenir un crédit bancaire pour son entreprise ?",
+        "Quels documents faut-il fournir à une banque pour un financement ?",
+        "Quelle est la différence entre prêt et investissement ?",
+        "Comment fonctionne une garantie de crédit ?",
+        "Quels secteurs attirent le plus les investisseurs ?",
+        "Comment évaluer la rentabilité d’un projet ?",
+        "Qu’est-ce que le code des investissements ?",
+        "Comment préparer un dossier de financement solide ?",
+        "Quels sont les critères d’analyse des banques ?",
+        "Quelle différence entre fonds propres et capital social ?",
+        "Comment financer une startup sans garantie ?",
+        "Quels sont les avantages fiscaux pour les investisseurs ?"
+    ],
+    "marche_publics":[
+        "Comment obtenir un agrément technique pour soumissionner aux marchés publics ?",
+        "Quelles sont les pièces administratives exigées pour candidater à un marché public ?",
+        "Quels sont les seuils à partir desquels un marché est soumis au contrôle a priori ?",
+        "Comment fonctionne l'entente directe et dans quels cas peut-on y recourir ?",
+        "Quelles garanties dois-je constituer pour exécuter un marché public ?",
+        "Que se passe-t-il si je dépasse le délai d'exécution d'un marché ? Quelles sont les pénalités ?",
+        "Comment est calculée et versée la quote-part reversée aux maîtres d'ouvrage délégués ?",
+        "Qu'est-ce qu'un Plan de Passation des Marchés (PPM) et comment le lire ?",
+        "Comment contester une décision d'attribution de marché que j'estime injuste ?",
+        "Quelles sont les conditions pour sous-traiter tout ou partie d'un marché public ?",
+        "Comment s'immatriculer dans le système de la commande publique ?"
+    ],
+    "commerce_douane_normalisation": [
+        "Comment importer des marchandises au Burkina Faso ?",
+        "Quels sont les droits de douane applicables selon le TEC UEMOA ?",
+        "Comment obtenir un certificat de conformité ABNORM ?",
+        "Quelles sont les procédures pour exporter des produits ?",
+        "Comment soumissionner à un marché public au Burkina Faso ?",
+        "Quelles sont les normes de qualité obligatoires pour les produits locaux ?",
+        "Comment obtenir une licence d'importation ?",
+        "Quels sont les documents requis pour dédouaner une marchandise ?",
+        "Comment importer des marchandises légalement ?",
+        "Comment calculer les droits de douane ?",
+        "Qu’est-ce que le Tarif Extérieur Commun de l’UEMOA ?",
+        "Quels documents sont nécessaires pour exporter des produits ?",
+        "Comment obtenir un certificat de conformité ?",
+        "Quelles normes faut-il respecter pour vendre un produit ?",
+        "Comment participer à un marché public ?",
+        "Quels sont les régimes douaniers existants ?",
+        "Comment fonctionne le dédouanement des marchandises ?",
+        "Quelles sont les procédures d’exportation dans l’UEMOA ?",
+        "Quel est le rôle de l’ABNORM ?",
+        "Comment éviter les blocages en douane ?",
+    ],
+    "droit_social_travail": [
+        "Quelles sont les obligations d'un employeur envers la CNSS ?",
+        "Comment calculer les cotisations sociales au Burkina Faso ?",
+        "Quels sont les droits des travailleurs selon le Code du travail ?",
+        "Comment rédiger un contrat de travail conforme ?",
+        "Quelles sont les conditions de licenciement légal ?",
+        "Comment fonctionne le congé maternité au Burkina Faso ?",
+        "Quelles sont les règles sur le temps de travail et les heures supplémentaires ?",
+        "Comment gérer un conflit de travail avec un employé ?",
+        "Quels sont les droits d’un salarié selon le code du travail ?",
+        "Comment rédiger un contrat de travail ?",
+        "Quelle est la différence entre CDD et CDI ?",
+        "Comment calculer les cotisations sociales ?",
+        "Quelles sont les obligations d’un employeur envers la CNSS ?",
+        "Comment déclarer un salarié à la CNSS ?",
+        "Quels sont les motifs légaux de licenciement ?",
+        "Comment calculer les indemnités de congé ?",
+        "Quelles protections existent pour les travailleurs ?",
+        "Comment gérer un conflit entre employeur et salarié ?",
+        "Qu’est-ce que le sous-emploi ?",
+        "Quelles sont les obligations en matière de sécurité au travail ?"
+    ],
+    "statistiques_etudes_rapports": [
+        "Quel est le taux de croissance économique du Burkina Faso ?",
+        "Quels sont les secteurs économiques les plus porteurs au Burkina Faso ?",
+        "Quelle est l'évolution de l'indice des prix à la consommation (IHPC) ?",
+        "Quelles sont les statistiques sur les PME au Burkina Faso ?",
+        "Quel est le taux de chômage et de sous-emploi au Burkina Faso ?",
+        "Quels sont les principaux indicateurs économiques du Burkina Faso ?",
+        "Comment évolue le commerce extérieur du Burkina Faso ?",
+        "Quels rapports internationaux analysent l'économie burkinabè ?",
+        "Comment interpréter l’IHPC ?",
+        "Quels sont les secteurs les plus dynamiques de l’économie burkinabè ?",
+        "Comment utiliser les données de l’INSD pour une étude de marché ?",
+        "Quels indicateurs économiques suivre avant d’investir ?",
+        "Comment analyser l’évolution des prix à la consommation ?",
+        "Où trouver des statistiques fiables sur l’emploi ?",
+        "Comment réaliser une étude sectorielle ?",
+        "Quels sont les impacts de l’inflation sur les entreprises ?",
+        "Comment exploiter un rapport économique pour prendre des décisions ?",
+        "Quelles sont les tendances récentes de l’entrepreneuriat en Afrique ?",
+        "Comment mesurer la croissance d’un marché ?",
+        "Quels rapports internationaux sont utiles aux entrepreneurs ?",
+    ],
+    "services_essentiels_reseaux": [
+        "Comment faire brancher mon entreprise au réseau électrique SONABEL et quel est le délai ?",
+        "Quels sont les tarifs d'électricité applicables à mon activité industrielle ?",
+        "Comment déclarer un sinistre si mes équipements sont endommagés suite à une coupure de courant ?",
+        "Quelles sont les démarches pour obtenir un branchement d'eau potable pour mon local commercial ?",
+        "Comment résilier mon abonnement électrique si je ferme ou déménage mon entreprise ?",
+        "Quels sont les moyens disponibles pour payer mes factures SONABEL ou ONEA ?",
+        "Quel opérateur télécom offre les meilleures conditions d'interconnexion pour mon entreprise ?",
+        "Comment enregistrer un nom de domaine en .bf pour mon site web ?",
+        "Quelles prestations la SONABEL propose-t-elle pour superviser mes travaux d'électricité ou installer un poste de distribution ?",
+        "Quelles sont les conditions légales pour ouvrir une station-service de distribution de carburant au Burkina Faso ?",
+        "En cas de panne d'eau ou de fuite sur mon branchement ONEA, comment signaler et quel délai d'intervention prévoir ?"
+    ]
+        
+}
+
+# Mapping des labels de thématiques aux clés utilisées dans QUESTIONS_PAR_THEME
+THEMATIQUES_KEYS = {
+    "Fiscalité et finances publiques": "fiscalite_finances_publiques",
+    "Comptabilité et droit des sociétés": "droit_ohada_societes",
+    "Création d'entreprise et accompagnement": "entrepreneuriat_creation",
+    "Sources de financement et investissement":  "finance_banque_investissement",
+    "Marchés publics":  "marche_publics",
+    "Import/Export et douane":  "commerce_douane_normalisation",
+    "Droit social et travail":            "droit_social_travail",
+    "Statistiques, études et rapports":   "statistiques_etudes_rapports",
+    "Services essentiels et réseaux (eau, électricité, Internet et hydrocarbures)":"services_essentiels_reseaux",
+}
+
+def get_questions_suggerees(themes_labels: list) -> list:
+    """
+    Retourne la liste de questions suggérées selon les thématiques choisies.
+    
+    - Si themes_labels est vide → toutes les questions
+    - Si une ou plusieurs thématiques → questions filtrées
+    """
+    if not themes_labels:
+        # Aucune thématique → toutes les questions
+        toutes = []
+        for questions in QUESTIONS_PAR_THEME.values():
+            toutes.extend(questions)
+        return toutes
+
+    # Filtrer selon les thématiques choisies
+    questions_filtrees = []
+    for label in themes_labels:
+        key = THEMATIQUES_KEYS.get(label)
+        if key and key in QUESTIONS_PAR_THEME:
+            questions_filtrees.extend(QUESTIONS_PAR_THEME[key])
+
+    return questions_filtrees
