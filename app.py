@@ -632,9 +632,36 @@ app_ui = ui.page_fillable(
         .rating-inner .shiny-input-container { margin: 0; }
         .rating-inner .shiny-options-group { display: flex; gap: 6px; flex-wrap: wrap; }
         .rating-inner .radio-inline { margin: 0; font-size: 13px; }
+        
+        .sidebar-close-btn { display: none; }
+        .sidebar-overlay   { display: none; }
+        
+        .sidebar-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 6px;
+        }
 
-        /* ── RESPONSIVE ──────────────────────────────────────────────── */
+        * ── RESPONSIVE ──────────────────────────────────────────────── */
         @media (max-width: 768px) {
+          .app-header {
+            padding: 10px 12px;
+            gap: 8px;
+          }
+          .header-inner {
+            min-width: 0;           /* ← autorise le rétrécissement */
+            overflow: hidden;
+          }
+          .header-title {
+            font-size: 13px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .header-country { display: none; }
+          .header-subtitle { display: none; }
+
           .sidebar {
             position: absolute;
             top: 0; left: 0;
@@ -642,23 +669,58 @@ app_ui = ui.page_fillable(
             z-index: 200;
             box-shadow: 4px 0 12px rgba(0,0,0,0.12);
           }
-          .header-title { font-size: 14px; }
-          .header-subtitle { display: none; }
-        }
-        @media (max-width: 480px) {
-          .sidebar { width: 260px; }
-          .chat-messages-wrapper { padding: 0 6px; }
-          .rating-bar { padding: 5px 12px; }
+          /* Bouton fermer visible uniquement sur mobile */
+          .sidebar-close-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            align-self: flex-end;
+            background: none;
+            border: 1px solid #1a5276;
+            border-radius: 6px;
+            padding: 5px 10px;
+            cursor: pointer;
+            color: #1a5276;
+            font-size: 14px;
+            margin-bottom: 10px;
+            gap: 4px;
+          }
+          .sidebar-close-btn:hover { background-color: #eaf0f6; }
+          /* Overlay sombre */
+          .sidebar-overlay {
+            display: block;
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.35);
+            z-index: 150;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.25s ease;
+          }
+          .sidebar-overlay.active {
+            opacity: 1;
+            pointer-events: auto;
+          }
         }
     """),
 
     # ── JS : toggle sidebar + handler eval_js pour indicateur de frappe ──
     ui.tags.script("""
-        function toggleSidebar() {
+            function toggleSidebar() {
             const sidebar = document.getElementById('app-sidebar');
+            const overlay = document.getElementById('sidebar-overlay');
             const icon    = document.getElementById('toggle-icon');
-            sidebar.classList.toggle('collapsed');
-            icon.textContent = sidebar.classList.contains('collapsed') ? '☰' : '✕';
+            const isCollapsed = sidebar.classList.contains('collapsed');
+            
+            if (isCollapsed) {
+                sidebar.classList.remove('collapsed');
+                if (overlay) overlay.classList.add('active');
+                icon.textContent = '✕';
+            } else {
+                sidebar.classList.add('collapsed');
+                if (overlay) overlay.classList.remove('active');
+                icon.textContent = '☰';
+            }
         }
 
         // Handler Shiny pour piloter l'indicateur de frappe depuis le serveur
@@ -707,7 +769,16 @@ app_ui = ui.page_fillable(
 
         # ── SIDEBAR ──────────────────────────────────────────────────────
         ui.div(
-            ui.tags.p("Filtres", class_="sidebar-section-title"),
+            ui.div(
+            ui.tags.p("Filtres", class_="sidebar-section-title", style="margin:0;"),
+            ui.tags.button(
+                ui.tags.span("✕"),
+                ui.tags.span("Fermer", style="font-size:12px;"),
+                onclick="toggleSidebar()",
+                class_="sidebar-close-btn",
+            ),
+            class_="sidebar-header",
+        ),
             ui.input_selectize(
                 id="thematiques",
                 label="🔍 Thématique",
