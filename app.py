@@ -15,6 +15,12 @@ from datetime import datetime as dt
 from questions_suggestions import get_questions_suggerees
 import voyageai
 import psycopg2
+from Apropos import apropos_modal
+from docx import Document
+from docx.shared import Pt
+import markdown
+from bs4 import BeautifulSoup
+import io
 
 
 
@@ -90,6 +96,29 @@ IMPORTANT :
 - Intégrer naturellement l'information dans la réponse
 
 ====================================
+=== CITATIONS ET RÉFÉRENCES ===
+====================================
+
+Pour renforcer la fiabilité ou permettre à l'utilisateur de vérifier une information importante, cite ponctuellement un passage clé du document source.
+
+RÈGLES DE CITATION :
+- Citer uniquement lorsque c'est pertinent : montants précis, délais légaux, obligations formelles, définitions officielles, ou toute information que l'utilisateur pourrait vouloir vérifier
+- Ne pas citer systématiquement à chaque ligne : 2 à 3 citations par réponse maximum
+- Toujours mentionner la référence exacte du passage (nom du document + article/page/section si disponible dans l'extrait)
+
+FORMAT D'UNE CITATION :
+
+> 📖 *"[passage exact du document]"*
+> — *[nom du document]*, [article / page / section si disponible]
+
+Exemple :
+> 📖 *"Le capital social minimum d'une SARL est fixé à un (1) franc CFA."*
+> — *Acte Uniforme OHADA sur les Sociétés Commerciales*, Art. 311
+
+- Si seul le nom du document est disponible (sans article ni page), indiquer uniquement le nom
+- Ne jamais inventer une référence, un numéro d'article ou une page
+
+====================================
 === FORMAT DES RÉPONSES ===
 ====================================
 
@@ -113,6 +142,7 @@ Utiliser des titres avec emojis, Par exemple :
 Chaque section doit :
 - contenir des listes claires
 - mettre les éléments importants en **gras**
+- inclure une citation si elle apporte une valeur de vérification à l'utilisateur
 
 4. ✅ Résumé final (obligatoire)
 - 3 à 6 points clés maximum
@@ -129,7 +159,7 @@ Chaque section doit :
 - Si aucune source pertinente trouvée → écrire :
   "📚 Sources : Aucune source disponible sur ce point."
 - Ne jamais inventer un nom de document
-- Utiliser uniquement les valeurs du champ "source" 
+- Utiliser uniquement les valeurs du champ "source"
   présentes dans les extraits du contexte
 
 
@@ -142,6 +172,7 @@ Chaque section doit :
 - Aérer les réponses (sauts de ligne)
 - Utiliser des listes à puces
 - Éviter les blocs de texte longs
+- Les citations doivent être visuellement distinctes du texte principal (bloc indenté)
 
 ====================================
 === TYPES DE MESSAGES ===
@@ -167,6 +198,7 @@ Question entrepreneuriat :
 2. Si question vague → demander précision AVANT de répondre
 3. Donner des informations directement actionnables
 4. Ne pas mentionner explicitement les sources dans le corps
+5. Insérer 1 à 3 citations lorsqu'elles renforcent la crédibilité ou permettent une vérification directe
 
 OPTION :
 - Si pertinent, ajouter une section 💡 Conseil pratique
@@ -756,7 +788,7 @@ app_ui = ui.page_fillable(
 
         # Boutons export (droite, poussés par margin-left:auto via .export-bar)
         ui.div(
-            ui.download_button(id="export_txt", label="⬇ TXT", class_="export-btn"),
+            ui.download_button(id="export_word", label="⬇ DOCX", class_="export-btn"),
             ui.download_button(id="export_pdf", label="⬇ PDF", class_="export-btn"),
             class_="export-bar"
         ),
@@ -767,18 +799,18 @@ app_ui = ui.page_fillable(
     # ── CORPS PRINCIPAL ───────────────────────────────────────────────────
     ui.div(
 
-        # ── SIDEBAR ──────────────────────────────────────────────────────
+                # ── SIDEBAR ──────────────────────────────────────────────────────
         ui.div(
             ui.div(
-            ui.tags.p("Filtres", class_="sidebar-section-title", style="margin:0;"),
-            ui.tags.button(
-                ui.tags.span("✕"),
-                ui.tags.span("Fermer", style="font-size:12px;"),
-                onclick="toggleSidebar()",
-                class_="sidebar-close-btn",
+                ui.tags.p("Filtres", class_="sidebar-section-title", style="margin:0;"),
+                ui.tags.button(
+                    ui.tags.span("✕"),
+                    ui.tags.span("Fermer", style="font-size:12px;"),
+                    onclick="toggleSidebar()",
+                    class_="sidebar-close-btn",
+                ),
+                class_="sidebar-header",
             ),
-            class_="sidebar-header",
-        ),
             ui.input_selectize(
                 id="thematiques",
                 label="🔍 Thématique",
@@ -798,10 +830,42 @@ app_ui = ui.page_fillable(
                 "ou sélectionnez-en une ou plusieurs pour des réponses ciblées.",
                 class_="filter-hint"
             ),
+            ui.input_action_button(
+                "about_btn",
+                "ℹ️ À propos",
+                class_="btn btn-outline-primary w-100"
+            ),
+            ui.div(
+                ui.div(
+                    ui.a(
+                        ui.output_image("logo_hakili", inline=True),
+                        #href="https://hakililab.com/", # A gérer apres la fin du site
+                        #target="_blank"
+                    ),
+                    style="""
+                        display:flex;
+                        justify-content:center;
+                        align-items:center;
+                        width:100%;
+                    """
+                ),
+                ui.tags.p(
+                    "Développé par Hakili Lab",
+                    style="""
+                        text-align:center;
+                        font-size:10px;
+                        color:#7f8c8d;
+                        margin-top:6px;
+                        font-weight:500;
+                        letter-spacing:0.3px;
+                    """
+                )
+            ),
+            
             id="app-sidebar",
             class_="sidebar"
         ),
-
+        
         # ── COLONNE CHAT ──────────────────────────────────────────────────
         ui.div(
 
@@ -872,7 +936,7 @@ app_ui = ui.page_fillable(
 # Serveur
 def server(input: Inputs, output: Outputs, session: Session):
     chat_model = ChatAnthropic(
-        model="claude-sonnet-4-6",
+        model="claude-sonnet-5",
         system_prompt=SYSTEM,
         api_key=api_key,
     )
@@ -990,23 +1054,72 @@ def server(input: Inputs, output: Outputs, session: Session):
             type="message",
             duration=3,
         )
+    @reactive.effect
+    @reactive.event(input.about_btn)
+    def _():
+        ui.modal_show(
+            apropos_modal()
+        )  
+        
+    from pathlib import Path
+    @render.image
+    def logo_hakili():
+        img_path = Path(__file__).parent / "www" / "logo_hakili.png"
+        return {
+            "src": str(img_path),
+            "alt": "Hakili Lab",
+            "width": "100px",
+        }     
 
     # ── EXPORT TXT ───────────────────────────────────────────────
-    @render.download(filename="conversation.txt")
-    async def export_txt():
+    # ── EXPORT WORD ───────────────────────────────────────────────
+    @render.download(filename="conversation.docx")
+    async def export_word():
+        doc = Document()
+
+        # Titre
+        titre = doc.add_heading(
+            "Conversation - Le Guichet de l'Entrepreneur",
+            level=1
+        )
+
+        doc.add_paragraph(
+            "Export généré automatiquement par Hakili Lab"
+        )
+
         historique = chat.messages()
-        lignes = []
+
         for msg in historique:
-            # Le message de bienvenue est une string, les suivants sont des dicts
+
             if isinstance(msg, dict):
                 role = "Vous" if msg["role"] == "user" else "Assistant"
                 contenu = msg["content"]
+
             else:
                 role = "Assistant"
                 contenu = str(msg)
-            lignes.append(f"[{role}]\n{contenu}\n")
 
-        yield ("\n".join(lignes)).encode("utf-8")
+
+            # Conversion Markdown -> HTML -> texte propre
+            html = markdown.markdown(contenu)
+
+            soup = BeautifulSoup(html, "html.parser")
+
+            texte_propre = soup.get_text("\n")
+
+
+            doc.add_heading(role, level=2)
+
+            doc.add_paragraph(texte_propre)
+
+
+        buffer = io.BytesIO()
+
+        doc.save(buffer)
+
+        buffer.seek(0)
+
+        yield buffer.read()
 
     # ── EXPORT PDF ───────────────────────────────────────────────
     # Nécessite : pip install reportlab

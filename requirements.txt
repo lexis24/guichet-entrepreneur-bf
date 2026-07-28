@@ -12,3 +12,5 @@ voyageai
 psycopg2-binary
 reportlab
 python-docx
+markdown
+beautifulsoup4
