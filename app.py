@@ -17,10 +17,8 @@ import voyageai
 import psycopg2
 from Apropos import apropos_modal
 from docx import Document
-from docx.shared import Pt
-import markdown
-from bs4 import BeautifulSoup
-import io
+from exports import generer_word, generer_pdf
+from datetime import datetime
 
 
 
@@ -799,73 +797,100 @@ app_ui = ui.page_fillable(
     # ── CORPS PRINCIPAL ───────────────────────────────────────────────────
     ui.div(
 
-                # ── SIDEBAR ──────────────────────────────────────────────────────
-        ui.div(
-            ui.div(
-                ui.tags.p("Filtres", class_="sidebar-section-title", style="margin:0;"),
-                ui.tags.button(
-                    ui.tags.span("✕"),
-                    ui.tags.span("Fermer", style="font-size:12px;"),
-                    onclick="toggleSidebar()",
-                    class_="sidebar-close-btn",
-                ),
-                class_="sidebar-header",
-            ),
-            ui.input_selectize(
-                id="thematiques",
-                label="🔍 Thématique",
-                choices=list(THEMATIQUES.keys()),
-                multiple=True,
-                options={"placeholder": "Toutes les thématiques…"},
-            ),
-            ui.input_selectize(
-                id="question_suggeree",
-                label="💬 Question suggérée",
-                choices=[""] + get_questions_suggerees([]),
-                multiple=False,
-                options={"placeholder": "Sélectionnez une question…"},
-            ),
-            ui.tags.p(
-                "💡 Laissez vide pour toutes les thématiques, "
-                "ou sélectionnez-en une ou plusieurs pour des réponses ciblées.",
-                class_="filter-hint"
-            ),
-            ui.input_action_button(
-                "about_btn",
-                "ℹ️ À propos",
-                class_="btn btn-outline-primary w-100"
-            ),
-            ui.div(
-                ui.div(
-                    ui.a(
-                        ui.output_image("logo_hakili", inline=True),
-                        #href="https://hakililab.com/", # A gérer apres la fin du site
-                        #target="_blank"
-                    ),
-                    style="""
-                        display:flex;
-                        justify-content:center;
-                        align-items:center;
-                        width:100%;
-                    """
-                ),
-                ui.tags.p(
-                    "Développé par Hakili Lab",
-                    style="""
-                        text-align:center;
-                        font-size:10px;
-                        color:#7f8c8d;
-                        margin-top:6px;
-                        font-weight:500;
-                        letter-spacing:0.3px;
-                    """
-                )
-            ),
-            
-            id="app-sidebar",
-            class_="sidebar"
+        # ── SIDEBAR ──────────────────────────────────────────────────────
+ui.div(
+    ui.div(
+        ui.tags.p("Filtres", class_="sidebar-section-title", style="margin:0;"),
+        ui.tags.button(
+            ui.tags.span("✕"),
+            ui.tags.span("Fermer", style="font-size:12px;"),
+            onclick="toggleSidebar()",
+            class_="sidebar-close-btn",
         ),
-        
+        class_="sidebar-header",
+    ),
+
+    ui.input_selectize(
+        id="thematiques",
+        label="🔍 Thématique",
+        choices=list(THEMATIQUES.keys()),
+        multiple=True,
+        options={"placeholder": "Toutes les thématiques…"},
+    ),
+
+    ui.input_selectize(
+        id="question_suggeree",
+        label="💬 Question suggérée",
+        choices=[""] + get_questions_suggerees([]),
+        multiple=False,
+        options={"placeholder": "Sélectionnez une question…"},
+    ),
+
+    ui.tags.p(
+        "💡 Laissez vide pour toutes les thématiques, "
+        "ou sélectionnez-en une ou plusieurs pour des réponses ciblées.",
+        class_="filter-hint"
+    ),
+
+    # Nouveau bouton à la place de À propos
+    ui.input_action_button(
+        "new_chat",
+        "💬 Nouveau chat",
+        class_="btn btn-primary w-100"
+    ),
+
+
+    # Bloc collé en bas
+    ui.div(
+    ui.input_action_button(
+        "about_btn",
+        "ℹ️ À propos",
+        class_="btn btn-outline-primary w-100"
+    ),
+
+    ui.div(
+        ui.a(
+            ui.output_image("logo_hakili", inline=True),
+        ),
+        style="""
+            display:flex;
+            justify-content:center;
+            align-items:center;
+            width:100%;
+            margin-top:10px;
+        """
+    ),
+
+    ui.tags.p(
+        "Développé par Hakili Lab",
+        style="""
+            text-align:center;
+            font-size:10px;
+            color:#7f8c8d;
+            margin-top:6px;
+            font-weight:500;
+            letter-spacing:0.3px;
+        """
+    ),
+
+    style="""
+        margin-top:auto;
+        width:100%;
+        padding-bottom:20px;
+        flex-shrink:0;
+    """
+    ),
+
+    id="app-sidebar",
+    class_="sidebar",
+    style="""
+    display:flex;
+    flex-direction:column;
+    height:100%;
+    overflow-y:auto;
+    """
+),
+
         # ── COLONNE CHAT ──────────────────────────────────────────────────
         ui.div(
 
@@ -1071,142 +1096,25 @@ def server(input: Inputs, output: Outputs, session: Session):
             "width": "100px",
         }     
 
-    # ── EXPORT TXT ───────────────────────────────────────────────
-    # ── EXPORT WORD ───────────────────────────────────────────────
-    @render.download(filename="conversation.docx")
+    #  EXPORT WORD 
+    @render.download(filename=f"HakiliLab_Conversation_{datetime.now():%Y-%m-%d}.docx")
     async def export_word():
-        doc = Document()
-
-        # Titre
-        titre = doc.add_heading(
-            "Conversation - Le Guichet de l'Entrepreneur",
-            level=1
-        )
-
-        doc.add_paragraph(
-            "Export généré automatiquement par Hakili Lab"
-        )
-
-        historique = chat.messages()
-
-        for msg in historique:
-
-            if isinstance(msg, dict):
-                role = "Vous" if msg["role"] == "user" else "Assistant"
-                contenu = msg["content"]
-
-            else:
-                role = "Assistant"
-                contenu = str(msg)
+        yield generer_word(chat.messages())
 
 
-            # Conversion Markdown -> HTML -> texte propre
-            html = markdown.markdown(contenu)
-
-            soup = BeautifulSoup(html, "html.parser")
-
-            texte_propre = soup.get_text("\n")
-
-
-            doc.add_heading(role, level=2)
-
-            doc.add_paragraph(texte_propre)
-
-
-        buffer = io.BytesIO()
-
-        doc.save(buffer)
-
-        buffer.seek(0)
-
-        yield buffer.read()
-
-    # ── EXPORT PDF ───────────────────────────────────────────────
-    # Nécessite : pip install reportlab
-    @render.download(filename="conversation.pdf")
+    #  EXPORT PDF
+    @render.download(filename=f"HakiliLab_Conversation_{datetime.now():%Y-%m-%d}.pdf")
     async def export_pdf():
-        from reportlab.lib.pagesizes import A4
-        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
-        from reportlab.lib.units import cm
-        from reportlab.lib import colors
-        from reportlab.lib.enums import TA_RIGHT, TA_LEFT
-        import io
-
-        buffer = io.BytesIO()
-        doc = SimpleDocTemplate(
-            buffer, pagesize=A4,
-            leftMargin=2*cm, rightMargin=2*cm,
-            topMargin=2*cm, bottomMargin=2*cm
-        )
-        styles = getSampleStyleSheet()
-
-        titre_style = ParagraphStyle(
-            "titre",
-            parent=styles["Heading1"],
-            textColor=colors.HexColor("#1a5276"),
-            fontSize=15,
-            spaceAfter=10
-        )
-        sous_titre_style = ParagraphStyle(
-            "sous_titre",
-            parent=styles["Normal"],
-            textColor=colors.HexColor("#7f8c8d"),
-            fontSize=10,
-            spaceAfter=16,
-            fontName="Helvetica-Oblique"
-        )
-        user_style = ParagraphStyle(
-            "user",
-            parent=styles["Normal"],
-            fontSize=10,
-            textColor=colors.HexColor("#1a3a52"),
-            backColor=colors.HexColor("#d6eaf8"),
-            borderPadding=(6, 10, 6, 10),
-            spaceAfter=6,
-            leftIndent=80,     # bulle à droite
-            alignment=TA_RIGHT
-        )
-        bot_style = ParagraphStyle(
-            "bot",
-            parent=styles["Normal"],
-            fontSize=10,
-            textColor=colors.HexColor("#2c3e50"),
-            backColor=colors.HexColor("#f4f6f8"),
-            borderPadding=(6, 10, 6, 10),
-            borderLeftColor=colors.HexColor("#1a5276"),
-            borderLeftWidth=2,
-            spaceAfter=6,
-            rightIndent=80,    # bulle à gauche
-            alignment=TA_LEFT
-        )
-
-        from datetime import datetime
-        elements = [
-            Paragraph("Guichet de l'Entrepreneur — Burkina Faso", titre_style),
-            Paragraph(
-                f"Conversation exportée le {datetime.now().strftime('%d/%m/%Y à %H:%M')}",
-                sous_titre_style
+        yield generer_pdf(chat.messages())
+        
+    @reactive.effect
+    @reactive.event(input.new_chat)
+    def reset_chat():
+        ui.insert_ui(
+            ui.tags.script(
+             "window.location.reload();"
             ),
-            Spacer(1, 0.3*cm)
-        ]
-
-        historique = chat.messages()
-        for msg in historique:
-            if isinstance(msg, dict):
-                role = msg["role"]
-                contenu = msg["content"].replace("\n", "<br/>")
-            else:
-                role = "assistant"
-                contenu = str(msg).replace("\n", "<br/>")
-
-            if role == "user":
-                elements.append(Paragraph(f"<b>Vous :</b> {contenu}", user_style))
-            else:
-                elements.append(Paragraph(f"<b>Assistant :</b> {contenu}", bot_style))
-            elements.append(Spacer(1, 0.15*cm))
-
-        doc.build(elements)
-        yield buffer.getvalue()
-
+            selector="body"
+        )
+        
 app = App(app_ui, server)
