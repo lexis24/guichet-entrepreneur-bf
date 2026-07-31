@@ -19,6 +19,7 @@ from Apropos import apropos_modal
 from docx import Document
 from exports import generer_word, generer_pdf
 from datetime import datetime
+import json
 
 
 
@@ -322,10 +323,13 @@ SCOPES = [
 ]
 
 def _get_sheet():
-    creds = Credentials.from_service_account_file(
-        "google_credentials.json",
-        scopes=SCOPES
-    )
+    import json
+    creds_json = os.environ.get("GOOGLE_CREDENTIALS_JSON")
+    if not creds_json:
+        raise ValueError("GOOGLE_CREDENTIALS_JSON manquant dans le .env")
+    
+    creds_info = json.loads(creds_json)
+    creds = Credentials.from_service_account_info(creds_info, scopes=SCOPES)
     client = gspread.authorize(creds)
     return client.open_by_key(os.getenv("GOOGLE_SHEET_ID")).sheet1
 
