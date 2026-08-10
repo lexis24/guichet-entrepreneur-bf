@@ -291,7 +291,24 @@ html, body {
     max-width: 92%;
   }
 }
-
+        /* -------------------------------------------------------------------------
+           CADRE ANIMÉ DU LOGO HAKILI LAB
+        ------------------------------------------------------------------------- */
+        .about-hakili-cadre img {
+            width: 140px;
+            height: auto;
+            border-radius: 50%;
+            border: 4px solid #1a5276;
+            padding: 10px;
+            background-color: #ffffff;
+            box-shadow: 0 4px 20px rgba(26, 82, 118, 0.25);
+            animation: aboutPulseScale 3s ease-in-out infinite;
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+        .about-hakili-cadre img:hover {
+            transform: scale(1.05);
+            box-shadow: 0 8px 30px rgba(26, 82, 118, 0.35);
+        }
 /* ============================================================
    RESPONSIVE — Mobile (≤ 480px)
    ============================================================ */

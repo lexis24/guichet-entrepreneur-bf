@@ -1,7 +1,11 @@
 .env
 google_credentials.json
 index_builder_neon.py
+Apropos_backup.py
+export_project.py
+project_summary.txt
 .venv/
 __pycache__/
 data/
 uploads/
+*.pyc
