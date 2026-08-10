@@ -1,4 +1,5 @@
 from shiny import ui
+from document_suggester import suggestion_tab_ui
 
 
 def apropos_modal():
@@ -34,8 +35,12 @@ def apropos_modal():
 
             ui.nav_panel(
                 "Tutoriel",
-
-                ui.p("Une vidéo sera intégrée ici (coming soon).")
+                ui.tags.video(
+                    ui.tags.source(src="tuto.mp4", type="video/mp4"),
+                    controls=True,
+                    preload="metadata",
+                    style = "width: 100%; max-height: 600px; border-radius:12px;"
+                )
             ),
 
             ui.nav_panel(
@@ -50,6 +55,7 @@ def apropos_modal():
                     """
                 )
             ),
+            ui.nav_panel("Suggérer un document", suggestion_tab_ui()),
 
             ui.nav_panel(
                 "Contact",

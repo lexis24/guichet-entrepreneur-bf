@@ -20,6 +20,7 @@ from docx import Document
 from exports import generer_word, generer_pdf
 from datetime import datetime
 import json
+from document_suggester import register_suggestion_handlers
 
 
 
@@ -297,24 +298,114 @@ def reranker(question: str, docs: list, top_n: int = 5) -> list:
         rerankés.append(doc)
     
     return rerankés
+# Fonction pour résumer une réponse de l'assistant
+def resumer_reponse(reponse: str, question: str) -> str:
+    """Résume une réponse de l'assistant pour l'historique."""
+    
+    # Si la réponse est courte, pas besoin de résumer
+    if len(reponse) <= 300:
+        return reponse
+    
+    try:
+        import anthropic
+        client = anthropic.Anthropic(api_key=api_key)
+        
+        result = client.messages.create(
+            model="claude-haiku-4-5-20251001",  # Modèle rapide et économique
+            max_tokens=200,
+            messages=[{
+                "role": "user",
+                "content": f"""Résume en 2-3 phrases maximum les informations clés 
+de cette réponse sur la question : "{question}"
 
+Réponse à résumer :
+{reponse}
 
-def build_prompt(question: str, themes: list = []) -> str:
-    """Construit le prompt avec recherche pgvector + reranking Voyage AI."""
+Garde uniquement les faits essentiels (chiffres, étapes, noms d'organismes).
+Résumé :"""
+            }]
+        )
+        return result.content[0].text.strip()
     
-    # Étape 1 — Récupération large depuis Neon (top 30)
-    docs_candidats = rechercher_neon(question, themes, top_k=30)
+    except Exception as e:
+        # En cas d'erreur, tronquer proprement à la dernière phrase complète
+        print(f"[Résumé] Erreur : {e}")
+        tronque = reponse[:400]
+        derniere_phrase = tronque.rfind(".")
+        if derniere_phrase > 200:
+            return tronque[:derniere_phrase + 1] + " [...]"
+        return tronque + " [...]"
+
+# Fonction pour construire le prompt avec recherche pgvector + reranking + historique résumé    
+def build_prompt(question: str, themes: list = [], historique: list = []) -> str:
+    """Construit le prompt avec recherche pgvector + reranking + historique résumé."""
     
-    # Étape 2 — Reranking (top 5 parmi les 30)
-    docs_finaux = reranker(question, docs_candidats, top_n=5)
+    # Enrichir la question pour la recherche vectorielle
+    question_recherche = question
+    if historique:
+        questions_precedentes = [
+            msg["content"] for msg in historique[-4:]
+            if isinstance(msg, dict) and msg["role"] == "user"
+        ]
+        if questions_precedentes:
+            question_recherche = questions_precedentes[-1] + " " + question
+
+    # Étape 1 — Recherche Neon
+    docs_candidats = rechercher_neon(question_recherche, themes, top_k=30)
     
-    # Étape 3 — Construire le contexte
+    # Étape 2 — Reranking
+    docs_finaux = reranker(question_recherche, docs_candidats, top_n=5)
+    
+    # Étape 3 — Contexte documentaire
     context = "\n\n---\n\n".join([
         f"[Source : {d['source']}]\n{d['contenu']}"
         for d in docs_finaux
     ])
     
-    return f"Contexte :\n{context}\n\nQuestion : {question}"
+    # Étape 4 — Historique des 3 derniers échanges avec résumés
+    historique_str = ""
+    if historique:
+        echanges = []
+        messages = historique[-6:]  # 6 messages = 3 échanges
+        
+        i = 0
+        while i < len(messages):
+            msg = messages[i]
+            if not isinstance(msg, dict):
+                i += 1
+                continue
+            
+            if msg["role"] == "user":
+                question_precedente = msg["content"]
+                echanges.append(f"Utilisateur : {question_precedente}")
+                
+                # Chercher la réponse correspondante
+                if i + 1 < len(messages) and isinstance(messages[i+1], dict):
+                    reponse_msg = messages[i + 1]
+                    if reponse_msg["role"] == "assistant":
+                        # ✅ Résumer la réponse de l'assistant
+                        resume = resumer_reponse(
+                            reponse_msg["content"],
+                            question_precedente
+                        )
+                        echanges.append(f"Assistant (résumé) : {resume}")
+                        i += 2
+                        continue
+            i += 1
+        
+        if echanges:
+            historique_str = (
+                "\n\n=== HISTORIQUE RÉCENT (3 derniers échanges) ===\n"
+                + "\n\n".join(echanges)
+                + "\n================================================\n"
+            )
+
+    return (
+        f"Contexte documentaire :\n{context}"
+        f"{historique_str}"
+        f"\nQuestion actuelle : {question}"
+    )
+
 
 # GOOGLE SHEETS LOGGING
 SCOPES = [
@@ -968,6 +1059,8 @@ def server(input: Inputs, output: Outputs, session: Session):
         model="claude-sonnet-5",
         system_prompt=SYSTEM,
         api_key=api_key,
+        max_tokens=4096,         
+        
     )
 
     chat = ui.Chat(
@@ -1120,5 +1213,8 @@ def server(input: Inputs, output: Outputs, session: Session):
             ),
             selector="body"
         )
+    #  Gestionnaire de suggestions   
+    register_suggestion_handlers(input, output, session, _get_sheet)
         
-app = App(app_ui, server)
+from pathlib import Path
+app = App(app_ui, server, static_assets={"": str(Path(__file__).parent / "www")})

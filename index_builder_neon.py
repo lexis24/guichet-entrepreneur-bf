@@ -180,8 +180,8 @@ def indexer():
                 batch = chunks[j:j + BATCH_SIZE]
 
                 try:
-                    result     = vo.embed(batch, model=MODEL_EMBED, input_type="document")
-                    embeddings = result.embeddings
+                    result     = vo.embed(batch, model=MODEL_EMBED, input_type="document") # la variable result contient les embeddings pour le batch de chunks
+                    embeddings = result.embeddings # 
 
                     donnees = [
                         (chunk, nom, dossier, embedding)
