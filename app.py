@@ -1057,11 +1057,11 @@ ui.div(
 # Serveur
 def server(input: Inputs, output: Outputs, session: Session):
     chat_model = ChatAnthropic(
-        model="claude-sonnet-5",
+        model="claude-opus-5",
         system_prompt=SYSTEM,
         api_key=api_key,
         max_tokens=4096,         
-        
+        reasoning= "low"
     )
 
     chat = ui.Chat(
