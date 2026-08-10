@@ -15,12 +15,13 @@ from datetime import datetime as dt
 from questions_suggestions import get_questions_suggerees
 import voyageai
 import psycopg2
-from Apropos import apropos_modal
+from about_ui import about_modal_ui
 from docx import Document
 from exports import generer_word, generer_pdf
 from datetime import datetime
 import json
-from document_suggester import register_suggestion_handlers
+from notifications import envoyer_notification_suggestion
+
 
 
 
@@ -1178,11 +1179,115 @@ def server(input: Inputs, output: Outputs, session: Session):
         )
     @reactive.effect
     @reactive.event(input.about_btn)
-    def _():
+    def _afficher_about():
         ui.modal_show(
-            apropos_modal()
+            about_modal_ui()
         )  
         
+        # =========================================================================
+    # FORMULAIRES DE LA MODAL « À PROPOS »
+    # =========================================================================
+
+    # --- Suggestion de document → feuille "Suggestions_Docs" + e-mail ---
+    @reactive.effect
+    @reactive.event(input.sugg_envoyer)
+    def _traiter_suggestion_document():
+        try:
+            nom = input.sugg_nom.get() or ""
+            email = input.sugg_email.get() or ""
+            description = input.sugg_desc.get() or ""
+
+            fichier_brut = input.sugg_fichier.get()
+            if fichier_brut and len(fichier_brut) > 0:
+                nom_fichier = fichier_brut[0].get("name", "non_lu")
+            else:
+                nom_fichier = "Aucun"
+
+            # --- Écriture dans la feuille dédiée ---
+            spreadsheet = _get_sheet().spreadsheet
+            try:
+                ws = spreadsheet.worksheet("Suggestions_Docs")
+            except Exception:
+                # Crée la feuille si elle n'existe pas encore
+                ws = spreadsheet.add_worksheet(title="Suggestions_Docs", rows=1000, cols=10)
+                ws.append_row(["Date", "Type", "Nom", "Email", "Description", "Fichier"])
+
+            ws.append_row([
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "SUGGESTION_DOCUMENT",
+                nom,
+                email,
+                description,
+                nom_fichier
+            ])
+
+            # --- Notification e-mail ---
+            envoyer_notification_suggestion(nom, email, description, nom_fichier)
+
+            # --- Notification à l'écran ---
+            ui.notification_show(
+                "Merci pour votre suggestion ! Elle a bien été transmise à l'équipe.",
+                type="message",
+                duration=5
+            )
+
+            # --- Réinitialisation des champs ---
+            ui.update_text("sugg_nom", value="")
+            ui.update_text("sugg_email", value="")
+            ui.update_text_area("sugg_desc", value="")
+
+        except Exception as e:
+            print(f"[ERREUR SUGGESTION DOC] {e}")
+            ui.notification_show(
+                "Une erreur est survenue lors de l'envoi. Veuillez réessayer.",
+                type="error",
+                duration=5
+            )
+
+    # --- Formulaire de contact → feuille "Contacts" + notification ---
+    @reactive.effect
+    @reactive.event(input.contact_envoyer)
+    def _traiter_message_contact():
+        try:
+            nom = input.contact_nom.get() or ""
+            email = input.contact_email.get() or ""
+            message = input.contact_message.get() or ""
+
+            # Écriture dans une feuille dédiée "Contacts"
+            spreadsheet = _get_sheet().spreadsheet
+            try:
+                ws = spreadsheet.worksheet("Contacts")
+            except Exception:
+                ws = spreadsheet.add_worksheet(title="Contacts", rows=1000, cols=6)
+                ws.append_row(["Date", "Type", "Nom", "Email", "Message"])
+
+            ws.append_row([
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "CONTACT",
+                nom,
+                email,
+                message
+            ])
+
+            ui.notification_show(
+                "Votre message a bien été envoyé. Nous vous répondrons dans les plus brefs délais.",
+                type="message",
+                duration=5
+            )
+
+            ui.update_text("contact_nom", value="")
+            ui.update_text("contact_email", value="")
+            ui.update_text_area("contact_message", value="")
+
+        except Exception as e:
+            print(f"[ERREUR CONTACT] {e}")
+            ui.notification_show(
+                "Une erreur est survenue lors de l'envoi. Veuillez réessayer.",
+                type="error",
+                duration=5
+            )
+      
+     ## ── LOGO HAKILI LAB ─────────────────────────────────────────────   
     from pathlib import Path
     @render.image
     def logo_hakili():
@@ -1214,7 +1319,7 @@ def server(input: Inputs, output: Outputs, session: Session):
             selector="body"
         )
     #  Gestionnaire de suggestions   
-    register_suggestion_handlers(input, output, session, _get_sheet)
+    
         
 from pathlib import Path
 app = App(app_ui, server, static_assets={"": str(Path(__file__).parent / "www")})

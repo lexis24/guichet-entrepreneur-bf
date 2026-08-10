@@ -696,7 +696,7 @@ def about_modal_ui():
             ui.div(
                 svg_icone("mission", "about-card-icone"),
                 ui.h4("Notre mission", class_="about-card-titre"),
-                ui.p("Faciliter l'accès à l'information administrative officielle et accompagner les entrepreneurs burkinabè dans leurs démarches quotidiennes.", class_="about-card-texte"),
+                ui.p("Faciliter l'accès à l'information administrative officielle et accompagner les entrepreneurs burkinabè dans leurs démarches.", class_="about-card-texte"),
                 class_="about-card about-carte-cascade about-carte-animate"
             ),
             ui.div(
@@ -706,7 +706,7 @@ def about_modal_ui():
                 class_="about-card about-carte-cascade about-carte-animate"  # ← CLASSE AJOUTÉE
             ),
             ui.div(
-                svg_icone("map", "about-card-icone"),
+                svg_icone("carte", "about-card-icone"),
                 ui.h4("Couverture", class_="about-card-titre"),
                 ui.p("Un accompagnement centré sur le contexte burkinabè, avec des réponses contextualisées aux réalités locales et nationales.", class_="about-card-texte"),
                 class_="about-card about-carte-cascade about-carte-animate"
@@ -730,12 +730,12 @@ def about_modal_ui():
             '''),
             class_="about-hero-visual"
         ),
-        ui.h3("Comment utiliser le chatbot", class_="about-hero-titre"),
+        ui.h3("Comment utiliser le chatbot?", class_="about-hero-titre"),
         ui.div(
             ui.div(
                 ui.div("1", class_="about-step-cercle"),
                 ui.div("Posez votre question", class_="about-step-titre"),
-                ui.div("Saisissez votre demande dans le champ de chat ou choisissez une des questions suggérées. Soyez précis pour obtenir une réponse ciblée.", class_="about-step-texte"),
+                ui.div("Choisissez la thématique appropriée (optionnel) et saisissez votre demande dans le champ de chat. Soyez précis pour obtenir une réponse pertinente.", class_="about-step-texte"),
                 class_="about-step about-step-animate"
             ),
             ui.div(
@@ -753,7 +753,7 @@ def about_modal_ui():
             ui.div(
                 ui.div("4", class_="about-step-cercle"),
                 ui.div("Vos suggestions sont les bienvenues", class_="about-step-titre"),
-                ui.div("Proposez-nous de nouveaux documents ou améliorations à nos réponses existantes dans l'onglet de suggestion.", class_="about-step-texte"),
+                ui.div("Notez votre expérience et proposez-nous (si vous le souhaitez) de nouveaux documents ou améliorations à nos réponses existantes dans l'onglet de suggestion.", class_="about-step-texte"),
                 class_="about-step about-step-animate"
             ),
             class_="about-stepper"
@@ -761,7 +761,7 @@ def about_modal_ui():
         class_="about-tab-content"
     )
 
-        # --- ONGLET 3 : TUTORIEL ---------------------------------------------------
+    # --- ONGLET 3 : TUTORIEL ---------------------------------------------------
     onglet_tutoriel = ui.div(
         ui.div(
             _svg('''
@@ -775,9 +775,7 @@ def about_modal_ui():
         ),
         ui.h3("Guide pas à pas", class_="about-hero-titre"),
 
-        # ---------------------------------------------------------------------
-        # VIDÉO TUTORIEL — CONFIGURER L'URL CI-DESSOUS
-        # ---------------------------------------------------------------------
+        # Vidéo
         ui.div(
             ui.tags.video(
                  ui.tags.source(src="tuto.mp4", type="video/mp4"),
@@ -791,20 +789,19 @@ def about_modal_ui():
 
     # --- ONGLET 4 : HAKILI LAB -------------------------------------------------
     onglet_hakili = ui.div(
+        # Visuel et logo
         ui.div(
-            _svg('''
-                <svg viewBox="0 0 200 200" width="140" height="140" class="about-hakili-logo">
-                    <circle cx="100" cy="100" r="80" fill="none" stroke="#d6eaf8" stroke-width="4"/>
-                    <circle cx="100" cy="100" r="60" fill="none" stroke="#2e6da4" stroke-width="4" opacity="0.6"/>
-                    <circle cx="100" cy="100" r="40" fill="none" stroke="#1a5276" stroke-width="4"/>
-                    <circle cx="100" cy="100" r="15" fill="#1a5276"/>
-                </svg>
-            '''),
-            class_="about-hero-visual"
+            ui.tags.img(
+                src="logo_hakili.png",
+                alt="Logo Hakili Lab",
+                style="width: 140px; height: auto; display: block; margin: 0 auto;"
+            ),
+            class_="about-hero-visual about-hakili-cadre"
         ),
+                
         ui.h3("À propos de Hakili Lab", class_="about-hero-titre"),
         ui.div(
-            ui.p("Hakili Lab est une initiative dédiée à l'innovation technologique au service du développement. Nous concevons des outils numériques intelligents pour répondre aux défis concrets des administrations et des citoyens en Afrique.", class_="about-card-texte", style="text-align:center; max-width:600px; margin:0 auto 20px auto;"),
+            ui.p("Hakili Lab est une EdTech burkinabè qui met l'intelligence artificielle au service d'un enseignement différencié des mathématiques. Sa mission est d'offrir un tutorat ciblé et un encadrement de qualité à moindre coût, pour aider chaque élève à comprendre réellement les mathématiques. Hakili Lab est aussi un laboratoire de recherche en IA et data science. Nous proposons des formations en intelligence artificielle et en sciences des données, et développons des solutions IA conçues pour répondre aux besoins locaux.", class_="about-card-texte", style="text-align:center; max-width:600px; margin:0 auto 20px auto;"),
             class_="about-card", style="max-width:600px; margin:0 auto 20px auto; text-align:center;"
         ),
         ui.div(
@@ -817,13 +814,13 @@ def about_modal_ui():
             ui.div(
                 svg_icone("ia", "about-card-icone"),
                 ui.h4("Intelligence Artificielle", class_="about-card-titre"),
-                ui.p("Exploitation des modèles de langage pour rendre l'information administrative accessible et compréhensible.", class_="about-card-texte"),
+                ui.p("Formations en intelligence artificielle et en sciences des données.", class_="about-card-texte"),
                 class_="about-card"
             ),
             ui.div(
                 svg_icone("afrique", "about-card-icone"),
                 ui.h4("Impact Afrique", class_="about-card-titre"),
-                ui.p("Une vision ancrée sur le continent : technologies au service de la transparence et de l'efficacité publique.", class_="about-card-texte"),
+                ui.p("Encadrement des élèves avec des approches pédagogiques innovantes.", class_="about-card-texte"),
                 class_="about-card"
             ),
             class_="about-grille-cartes"
@@ -846,7 +843,7 @@ def about_modal_ui():
             class_="about-hero-visual"
         ),
         ui.h3("Suggérer un document", class_="about-hero-titre"),
-        ui.p("Vous ne trouvez pas un modèle ? Proposez-le nous.", class_="about-hero-sous-titre"),
+        ui.p("Vous avez un document pertinent à proposer ? Nous serions ravis de l'intégrer à notre base de données.", class_="about-hero-sous-titre"),
         ui.div(
             ui.input_text("sugg_nom", "Votre nom", placeholder="Prénom Nom", width="100%"),
             ui.input_text("sugg_email", "Votre adresse e-mail", placeholder="exemple@domaine.bf", width="100%"),
