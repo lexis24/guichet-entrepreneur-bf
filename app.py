@@ -459,9 +459,9 @@ app_ui = ui.page_fillable(
           border: 1px solid #1a5276;
           border-radius: 6px;
           color: #1a5276;
-          font-size: 12px;
+          font-size: 11px;
           font-weight: 600;
-          padding: 5px 10px;
+          padding: 4px 8px;
           cursor: pointer;
           transition: background-color 0.15s, color 0.15s;
           text-decoration: none;
@@ -471,19 +471,49 @@ app_ui = ui.page_fillable(
           color: #ffffff;
         }
 
-        /* ── AVATARS ─────────────────────────────────────────────────── */
-        .avatar {
-          flex-shrink: 0;
-          width: 32px;
-          height: 32px;
-          border-radius: 50%;
-          display: flex;
-          align-items: center;
-          justify-content: center;
+                /* ── AVATAR BOT : remplace le robot par le drapeau ───────────── */
+        
+        /* 1. Cache le SVG robot de l'assistant dans shiny-chat */
+        .shiny-chat-message.assistant-message .message-icon svg,
+        .shiny-chat-message.assistant-message > div:first-child svg {
+            display: none !important;
         }
-        .avatar-bot {
-          background-color: #eaf0f6;
-          border: 1.5px solid #1a5276;
+
+        /* 2. Affiche le drapeau Burkina à la place */
+        .shiny-chat-message.assistant-message .message-icon,
+        .shiny-chat-message.assistant-message > div:first-child {
+            width: 32px !important;
+            height: 32px !important;
+            min-width: 32px !important;
+            border-radius: 50% !important;
+            overflow: hidden !important;
+            border: 2px solid #1a5276 !important;
+            background-image: url('burkina-faso-flag-png-large.png') !important;
+            background-size: cover !important;
+            background-position: center !important;
+            background-color: transparent !important;
+            flex-shrink: 0 !important;
+        }
+
+        /* 3. Typing indicator : même traitement */
+        .typing-indicator .avatar-local img {
+            width: 32px;
+            height: 32px;
+            object-fit: cover;
+            border-radius: 50%;
+            border: 2px solid #1a5276;
+            display: block;
+        }
+        
+                /* ── DRAPEAU INLINE DANS LE TITRE ────────────────────────────── */
+        .header-flag-inline {
+            width: 22px;
+            height: auto;
+            border-radius: 2px;
+            vertical-align: middle;
+            margin-left: 6px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+            display: inline-block;
         }
 
         /* ── INDICATEUR DE FRAPPE ────────────────────────────────────── */
@@ -811,6 +841,14 @@ app_ui = ui.page_fillable(
             margin-bottom: 10px;
             gap: 4px;
           }
+                  @media (max-width: 768px) {
+            .rating-bar {
+                padding: 4px 10px;
+            }
+            .rating-label {
+                font-size: 11px;
+            }
+        }
           .sidebar-close-btn:hover { background-color: #eaf0f6; }
           /* Overlay sombre */
           .sidebar-overlay {
@@ -831,13 +869,13 @@ app_ui = ui.page_fillable(
     """),
 
     # ── JS : toggle sidebar + handler eval_js pour indicateur de frappe ──
-    ui.tags.script("""
-            function toggleSidebar() {
+        ui.tags.script("""
+        function toggleSidebar() {
             const sidebar = document.getElementById('app-sidebar');
             const overlay = document.getElementById('sidebar-overlay');
             const icon    = document.getElementById('toggle-icon');
             const isCollapsed = sidebar.classList.contains('collapsed');
-            
+
             if (isCollapsed) {
                 sidebar.classList.remove('collapsed');
                 if (overlay) overlay.classList.add('active');
@@ -849,15 +887,27 @@ app_ui = ui.page_fillable(
             }
         }
 
-        // Handler Shiny pour piloter l'indicateur de frappe depuis le serveur
+        // Fermer la sidebar par défaut sur mobile au chargement
+        document.addEventListener('DOMContentLoaded', function() {
+            if (window.innerWidth <= 768) {
+                const sidebar = document.getElementById('app-sidebar');
+                const overlay = document.getElementById('sidebar-overlay');
+                const icon    = document.getElementById('toggle-icon');
+                if (sidebar && !sidebar.classList.contains('collapsed')) {
+                    sidebar.classList.add('collapsed');
+                    if (overlay) overlay.classList.remove('active');
+                    if (icon) icon.textContent = '☰';
+                }
+            }
+        });
+
         Shiny.addCustomMessageHandler('eval_js', function(msg) {
             eval(msg.code);
         });
     """),
 
     # ── HEADER ───────────────────────────────────────────────────────────
-    ui.tags.header(
-
+            ui.tags.header(
         # Bouton toggle sidebar (gauche)
         ui.tags.button(
             ui.tags.span("✕", id="toggle-icon"),
@@ -866,11 +916,16 @@ app_ui = ui.page_fillable(
             title="Afficher / Masquer les filtres"
         ),
 
-        # Titre centré
+        # Titre centré avec drapeau inline
         ui.div(
             ui.tags.h1(
                 "LE GUICHET DE L'ENTREPRENEUR",
                 ui.tags.span(" — BURKINA FASO", class_="header-country"),
+                ui.tags.img(
+                    src="burkina-faso-flag-png-large.png",
+                    alt="Burkina Faso",
+                    class_="header-flag-inline"
+                ),
                 class_="header-title"
             ),
             ui.tags.p(
@@ -880,7 +935,7 @@ app_ui = ui.page_fillable(
             class_="header-inner"
         ),
 
-        # Boutons export (droite, poussés par margin-left:auto via .export-bar)
+        # Boutons export (droite)
         ui.div(
             ui.download_button(id="export_word", label="⬇ DOCX", class_="export-btn"),
             ui.download_button(id="export_pdf", label="⬇ PDF", class_="export-btn"),
@@ -892,6 +947,11 @@ app_ui = ui.page_fillable(
 
     # ── CORPS PRINCIPAL ───────────────────────────────────────────────────
     ui.div(
+        ui.div(
+                id="sidebar-overlay",
+                class_="sidebar-overlay",
+                onclick="toggleSidebar()"
+            ),
 
         # ── SIDEBAR ──────────────────────────────────────────────────────
 ui.div(
@@ -994,25 +1054,15 @@ ui.div(
             ui.div(
                 # Indicateur de frappe (avatar SVG + points animés)
                 ui.div(
-                    ui.HTML("""
-                        <div class="avatar avatar-bot">
-                            <svg viewBox="0 0 24 24" width="20" height="20"
-                                 xmlns="http://www.w3.org/2000/svg">
-                                <rect x="3" y="5" width="18" height="13" rx="3"
-                                      fill="#1a5276"/>
-                                <circle cx="8.5" cy="11.5" r="1.8" fill="#ffffff"/>
-                                <circle cx="15.5" cy="11.5" r="1.8" fill="#ffffff"/>
-                                <rect x="9" y="2" width="6" height="3" rx="1"
-                                      fill="#1a5276"/>
-                                <line x1="7" y1="18" x2="5" y2="21"
-                                      stroke="#1a5276" stroke-width="2"
-                                      stroke-linecap="round"/>
-                                <line x1="17" y1="18" x2="19" y2="21"
-                                      stroke="#1a5276" stroke-width="2"
-                                      stroke-linecap="round"/>
-                            </svg>
-                        </div>
-                    """),
+                                    ui.div(
+                    ui.tags.img(
+                        src="burkina-faso-flag-png-large.png",
+                        alt="Burkina Faso",
+                        style="width:32px;height:32px;object-fit:cover;border-radius:50%;border:2px solid #1a5276;display:block;box-shadow:0 1px 4px rgba(0,0,0,0.12);"
+                    ),
+                    class_="avatar avatar-local"
+                ),
+                    
                     ui.div(
                         ui.tags.span(class_="dot"),
                         ui.tags.span(class_="dot"),

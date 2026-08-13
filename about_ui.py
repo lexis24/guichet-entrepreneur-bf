@@ -706,7 +706,11 @@ def about_modal_ui():
                 class_="about-card about-carte-cascade about-carte-animate"  # ← CLASSE AJOUTÉE
             ),
             ui.div(
-                svg_icone("carte", "about-card-icone"),
+                ui.tags.img(
+                    src="burkina-faso-flag-png-large.png",
+                    alt="Burkina Faso",
+                    style="width:32px;height:auto;border-radius:3px;display:block;box-shadow:0 1px 4px rgba(0,0,0,0.12);"
+                ),
                 ui.h4("Couverture", class_="about-card-titre"),
                 ui.p("Un accompagnement centré sur le contexte burkinabè, avec des réponses contextualisées aux réalités locales et nationales.", class_="about-card-texte"),
                 class_="about-card about-carte-cascade about-carte-animate"
@@ -845,9 +849,9 @@ def about_modal_ui():
         ui.h3("Suggérer un document", class_="about-hero-titre"),
         ui.p("Vous avez un document pertinent à proposer ? Nous serions ravis de l'intégrer à notre base de données.", class_="about-hero-sous-titre"),
         ui.div(
-            ui.input_text("sugg_nom", "Votre nom", placeholder="Prénom Nom", width="100%"),
-            ui.input_text("sugg_email", "Votre adresse e-mail", placeholder="exemple@domaine.bf", width="100%"),
-            ui.input_text_area("sugg_desc", "Description du document souhaité", placeholder="Décrivez le type de document, sa finalité et le contexte administratif...", rows=4, width="100%"),
+            ui.input_text("sugg_nom", "Votre nom", placeholder="Prénom Nom (optionnel)", width="100%"),
+            ui.input_text("sugg_email", "Votre adresse e-mail", placeholder="exemple@domaine.bf (optionnel)", width="100%"),
+            ui.input_text_area("sugg_desc", "Description du document souhaité", placeholder="Décrivez le type de document, sa finalité et le contexte administratif...(optionnel)", rows=4, width="100%"),
             ui.input_file("sugg_fichier", "Joindre un fichier (optionnel)", multiple=False, accept=[".pdf", ".docx", ".png", ".jpg"], width="100%"),
             ui.input_action_button("sugg_envoyer", "Envoyer la suggestion", class_="about-btn-submit"),
             class_="about-formulaire"
@@ -870,13 +874,10 @@ def about_modal_ui():
         ui.div(
             ui.p("Une question, une suggestion ou un besoin spécifique ?", class_="about-contact-ligne"),
             ui.p(
-                ui.tags.a("contact@hakililab.org", href="mailto:contact@hakililab.org"),
+                ui.tags.a("info@hakililab.com", href="mailto:info@hakililab.com"),
                 class_="about-contact-ligne"
             ),
-            ui.p(
-                ui.tags.a("www.hakililab.org", href="https://www.hakililab.org", target="_blank"),
-                class_="about-contact-ligne"
-            ),
+            
             class_="about-contact-carte"
         ),
         ui.div(
