@@ -46,6 +46,16 @@ def about_modal_ui():
             font-style: italic;
             margin: 0;
         }
+        /* ── DRAPEAU INLINE DANS LE TITRE ────────────────────────────── */
+        .header-flag-inline {
+            width: 22px;
+            height: auto;
+            border-radius: 2px;
+            vertical-align: middle;
+            margin-left: 6px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+            display: inline-block;
+        }
 
         /* -------------------------------------------------------------------------
            SURCHARGE DES ONGLETS BOOTSTRAP (nav-tabs)
@@ -901,6 +911,11 @@ def about_modal_ui():
             ui.div(
                 ui.h2("À propos", class_="about-titre"),
                 ui.p("Le Guichet de l'Entrepreneur — Burkina Faso", class_="about-sous-titre"),
+                ui.tags.img(
+                                    src="burkina-faso-flag-png-large.png",
+                                    alt="Burkina Faso",
+                                    class_="header-flag-inline"
+                                ),
                 class_="about-en-tete"
             ),
             # Onglets
