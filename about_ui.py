@@ -56,6 +56,46 @@ def about_modal_ui():
             box-shadow: 0 1px 3px rgba(0,0,0,0.15);
             display: inline-block;
         }
+        
+                /* -------------------------------------------------------------------------
+           BOUTON FERMETURE MODAL
+        ------------------------------------------------------------------------- */
+        .about-modal-close-btn {
+            position: absolute;
+            top: 10px;
+            right: 14px;
+            background: none;
+            border: none;
+            font-size: 22px;
+            color: #1a5276;
+            cursor: pointer;
+            padding: 4px 8px;
+            line-height: 1;
+            border-radius: 6px;
+            transition: background-color 0.15s;
+            z-index: 10;
+        }
+        .about-modal-close-btn:hover {
+            background-color: #eaf0f6;
+        }
+
+        /* Footer bouton mobile */
+        .about-modal-footer-btn {
+            width: 100%;
+            background-color: #1a5276;
+            color: #ffffff;
+            border: none;
+            border-radius: 8px;
+            padding: 12px;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-weight: 600;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        .about-modal-footer-btn:hover {
+            background-color: #154360;
+        }
 
         /* -------------------------------------------------------------------------
            SURCHARGE DES ONGLETS BOOTSTRAP (nav-tabs)
@@ -909,6 +949,11 @@ def about_modal_ui():
             script_modal,
             # En-tête stylisée
             ui.div(
+                ui.tags.button(
+                    "✕",
+                    class_="about-modal-close-btn",
+                    **{"data-bs-dismiss": "modal", "aria-label": "Fermer"}
+                ),
                 ui.h2("À propos", class_="about-titre"),
                 ui.p("Le Guichet de l'Entrepreneur — Burkina Faso", class_="about-sous-titre"),
                 ui.tags.img(
@@ -916,7 +961,8 @@ def about_modal_ui():
                                     alt="Burkina Faso",
                                     class_="header-flag-inline"
                                 ),
-                class_="about-en-tete"
+                class_="about-en-tete",
+                style="position: relative;"
             ),
             # Onglets
             ui.navset_tab(
@@ -934,5 +980,9 @@ def about_modal_ui():
         size="xl",
         easy_close=True,
         fade=True,
-        footer=None
+        footer=ui.tags.button(
+            "Fermer",
+            class_="about-modal-footer-btn",
+            **{"data-bs-dismiss": "modal"}
+        )
     )
