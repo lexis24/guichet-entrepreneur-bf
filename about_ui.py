@@ -872,8 +872,12 @@ def about_modal_ui():
                 class_="about-card"
             ),
             ui.div(
-                svg_icone("afrique", "about-card-icone"),
-                ui.h4("Impact Afrique", class_="about-card-titre"),
+                ui.tags.img(
+                    src="burkina-faso-flag-png-large.png",
+                    alt="Burkina Faso",
+                    style="width:32px;height:auto;border-radius:3px;display:block;box-shadow:0 1px 4px rgba(0,0,0,0.12);"
+                ),
+                ui.h4("Impact", class_="about-card-titre"),
                 ui.p("Encadrement des élèves avec des approches pédagogiques innovantes.", class_="about-card-texte"),
                 class_="about-card"
             ),
