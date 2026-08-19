@@ -20,6 +20,7 @@ from docx import Document
 from exports import generer_word, generer_pdf
 from datetime import datetime
 import json
+import shutil
 from notifications import envoyer_notification_suggestion
 
 
