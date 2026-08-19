@@ -1238,7 +1238,15 @@ def server(input: Inputs, output: Outputs, session: Session):
     # FORMULAIRES DE LA MODAL « À PROPOS »
     # =========================================================================
 
-    # --- Suggestion de document → feuille "Suggestions_Docs" + e-mail ---
+    import os
+    import shutil
+
+    UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+    # -------------------------------------------------------------------------
+    # Formulaire « Suggérer un document » → Sheet + fichier + e-mail
+    # -------------------------------------------------------------------------
     @reactive.effect
     @reactive.event(input.sugg_envoyer)
     def _traiter_suggestion_document():
@@ -1247,28 +1255,43 @@ def server(input: Inputs, output: Outputs, session: Session):
             email = input.sugg_email.get() or ""
             description = input.sugg_desc.get() or ""
 
+            # --- Gestion du fichier joint (copie physique) ---
             fichier_brut = input.sugg_fichier.get()
+            nom_fichier = "Aucun"
+            chemin_local = ""
+
             if fichier_brut and len(fichier_brut) > 0:
-                nom_fichier = fichier_brut[0].get("name", "non_lu")
-            else:
-                nom_fichier = "Aucun"
+                row = fichier_brut[0]
+                nom_original = row.get("name", "non_lu")
+                nom_fichier = nom_original
+
+                # Nom unique : timestamp + nom tronqué
+                ext = os.path.splitext(nom_original)[1]
+                nom_unique = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{nom_original[:30].replace(' ', '_')}{ext}"
+                chemin_local = os.path.join(UPLOAD_DIR, nom_unique)
+
+                try:
+                    shutil.copy(row["datapath"], chemin_local)
+                    print(f"[Suggestions] 📁 Fichier sauvé : {chemin_local}")
+                except Exception as e:
+                    print(f"[Suggestions] ❌ Erreur copie fichier : {e}")
+                    chemin_local = ""
 
             # --- Écriture dans la feuille dédiée ---
             spreadsheet = _get_sheet().spreadsheet
             try:
                 ws = spreadsheet.worksheet("Suggestions_Docs")
             except Exception:
-                # Crée la feuille si elle n'existe pas encore
                 ws = spreadsheet.add_worksheet(title="Suggestions_Docs", rows=1000, cols=10)
-                ws.append_row(["Date", "Type", "Nom", "Email", "Description", "Fichier"])
+                ws.append_row(["Date", "Nom_Document", "Description", "Fichier_Uploadé", "Statut", "Chemin_Local"])
 
             ws.append_row([
                 datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "SUGGESTION_DOCUMENT",
                 nom,
-                email,
                 description,
-                nom_fichier
+                nom_fichier,
+                "En attente",
+                chemin_local
             ])
 
             # --- Notification e-mail ---
