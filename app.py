@@ -1234,18 +1234,16 @@ def server(input: Inputs, output: Outputs, session: Session):
             about_modal_ui()
         )  
         
-        # =========================================================================
+    # =========================================================================
     # FORMULAIRES DE LA MODAL « À PROPOS »
     # =========================================================================
 
-    import os
-    import shutil
-
-    UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
+    # CHEMIN ABSOLU VERS LE DOSSIER UPLOADS SUR LE SERVEUR
+    UPLOAD_DIR = "/home/hakili/guichet-entrepreneur-bf/uploads"
     os.makedirs(UPLOAD_DIR, exist_ok=True)
 
     # -------------------------------------------------------------------------
-    # Formulaire « Suggérer un document » → Sheet + fichier + e-mail
+    # 2. Formulaire « Suggérer un document » → Sheet + fichier + e-mail
     # -------------------------------------------------------------------------
     @reactive.effect
     @reactive.event(input.sugg_envoyer)
@@ -1265,7 +1263,7 @@ def server(input: Inputs, output: Outputs, session: Session):
                 nom_original = row.get("name", "non_lu")
                 nom_fichier = nom_original
 
-                # Nom unique : timestamp + nom tronqué
+                # Générer un nom unique
                 ext = os.path.splitext(nom_original)[1]
                 nom_unique = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{nom_original[:30].replace(' ', '_')}{ext}"
                 chemin_local = os.path.join(UPLOAD_DIR, nom_unique)

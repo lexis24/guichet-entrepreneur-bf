@@ -580,6 +580,20 @@ def about_modal_ui():
                     }
                 });
             });
+            
+            // ---------------------------------------------------------------------
+    // Vérification taille fichier avant envoi (limite 45 Mo)
+    // ---------------------------------------------------------------------
+    var fileInput = document.getElementById('sugg_fichier');
+    if (fileInput) {
+        fileInput.addEventListener('change', function() {
+            var maxSize = 45 * 1024 * 1024; // 45 Mo
+            if (this.files && this.files[0] && this.files[0].size > maxSize) {
+                alert('Le fichier est trop volumineux (' + (this.files[0].size / 1024 / 1024).toFixed(1) + ' Mo). Limite : 45 Mo.');
+                this.value = ''; // vide le champ
+            }
+        });
+    }               
 
             // ---------------------------------------------------------------------
             // Réinitialisation des animations au changement d'onglet
