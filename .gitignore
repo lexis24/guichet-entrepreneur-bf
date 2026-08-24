@@ -6,6 +6,7 @@ export_project.py
 notes_guichet_entrepreneur.txt
 project_summary.txt
 recuperer_suggestions.py
+uploads/
 .venv/
 __pycache__/
 data/
