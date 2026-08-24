@@ -5,8 +5,8 @@ Apropos_backup.py
 export_project.py
 notes_guichet_entrepreneur.txt
 project_summary.txt
+recuperer_suggestions.py
 .venv/
 __pycache__/
 data/
-uploads/
 *.pyc

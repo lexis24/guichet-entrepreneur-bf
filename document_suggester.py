@@ -2,8 +2,10 @@ from shiny import ui, reactive
 from datetime import datetime as dt
 import os
 import shutil
+from pathlib import Path
 
-UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
+# ── CHEMIN RELATIF : marche partout (Windows, Linux, serveur) ──
+UPLOAD_DIR = Path(__file__).parent / "uploads"
 SHEET_TAB_NAME = "Suggestions_Docs"
 
 
@@ -51,14 +53,14 @@ def suggestion_tab_ui():
     )
 
 
-# ─── Logique serveur (inchangée) ───────────────────────────────
+# ─── Logique serveur ───────────────────────────────────────────
 
 def _ensure_upload_dir():
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     return UPLOAD_DIR
 
 
-def _save_to_sheets(doc_name, description, filename, has_file, get_sheet_fn):
+def _save_to_sheets(doc_name, description, filename, has_file, chemin_complet, get_sheet_fn):
     try:
         import threading
 
@@ -83,7 +85,7 @@ def _save_to_sheets(doc_name, description, filename, has_file, get_sheet_fn):
                     description or "",
                     filename if has_file else "Non fourni",
                     "En attente",
-                    os.path.join(UPLOAD_DIR, filename) if has_file else ""
+                    str(chemin_complet) if has_file else ""
                 ])
                 print(f"[Suggestions] ✅ Sheets : {doc_name}")
 
@@ -115,22 +117,29 @@ def register_suggestion_handlers(input, output, session, get_sheet_fn):
         _ensure_upload_dir()
 
         saved_filename = None
+        chemin_complet = None
         has_file = False
 
         if file_info is not None and len(file_info) > 0:
             row = file_info[0]
-            ext = os.path.splitext(row["name"])[1]
+            
+            # ── CORRECTION DOUBLE EXTENSION ──
+            nom_original = row["name"]
+            nom_sans_ext = Path(nom_original).stem      # "IMG_5282" (pas "IMG_5282.pdf")
+            ext = Path(nom_original).suffix             # ".pdf"
+            
+            # Nom propre : timestamp + nom du doc (sans ext) + extension unique
             saved_filename = f"{dt.now().strftime('%Y%m%d_%H%M%S')}_{doc_name[:30].replace(' ', '_')}{ext}"
-            dest = os.path.join(UPLOAD_DIR, saved_filename)
+            chemin_complet = UPLOAD_DIR / saved_filename
 
             try:
-                shutil.copy(row["datapath"], dest)
+                shutil.copy(row["datapath"], str(chemin_complet))
                 has_file = True
-                print(f"[Suggestions] 📁 Fichier sauvé : {dest}")
+                print(f"[Suggestions] 📁 Fichier sauvé : {chemin_complet}")
             except Exception as e:
                 print(f"[Suggestions] ❌ Fichier : {e}")
 
-        _save_to_sheets(doc_name, description, saved_filename, has_file, get_sheet_fn)
+        _save_to_sheets(doc_name, description, saved_filename, has_file, chemin_complet, get_sheet_fn)
 
         msg = "Merci ! Votre suggestion a été enregistrée."
         if has_file:

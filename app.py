@@ -1235,13 +1235,15 @@ def server(input: Inputs, output: Outputs, session: Session):
             about_modal_ui()
         )  
         
-    # =========================================================================
+        # =========================================================================
     # FORMULAIRES DE LA MODAL « À PROPOS »
     # =========================================================================
 
-    # CHEMIN ABSOLU VERS LE DOSSIER UPLOADS SUR LE SERVEUR
-    UPLOAD_DIR = "/home/hakili/guichet-entrepreneur-bf/uploads"
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    from pathlib import Path
+
+    # ── CHEMIN RELATIF : s'adapte à Windows, Linux, local et serveur ──
+    UPLOAD_DIR = Path(__file__).parent / "uploads"
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
     # -------------------------------------------------------------------------
     # 2. Formulaire « Suggérer un document » → Sheet + fichier + e-mail
@@ -1264,19 +1266,20 @@ def server(input: Inputs, output: Outputs, session: Session):
                 nom_original = row.get("name", "non_lu")
                 nom_fichier = nom_original
 
-                ext = os.path.splitext(nom_original)[1]
-                nom_unique = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{nom_original[:30].replace(' ', '_')}{ext}"
-                chemin_local = os.path.join(UPLOAD_DIR, nom_unique)
+                # Nom propre sans double extension
+                ext = Path(nom_original).suffix
+                nom_propre = Path(nom_original).stem[:30].replace(" ", "_")
+                nom_unique = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{nom_propre}{ext}"
+                chemin_final = UPLOAD_DIR / nom_unique
 
                 try:
-                    # Méthode robuste : lecture/écriture binaire
                     with open(row["datapath"], "rb") as src:
-                        with open(chemin_local, "wb") as dst:
+                        with open(str(chemin_final), "wb") as dst:
                             dst.write(src.read())
+                    chemin_local = str(chemin_final)
                     print(f"[Suggestions] 📁 Fichier sauvé : {chemin_local}")
                 except Exception as e:
                     print(f"[Suggestions] ❌ Erreur copie fichier : {e}")
-                    chemin_local = ""
 
             # --- Écriture dans la feuille dédiée ---
             spreadsheet = _get_sheet().spreadsheet
@@ -1327,7 +1330,6 @@ def server(input: Inputs, output: Outputs, session: Session):
             email = input.contact_email.get() or ""
             message = input.contact_message.get() or ""
 
-            # Écriture dans une feuille dédiée "Contacts"
             spreadsheet = _get_sheet().spreadsheet
             try:
                 ws = spreadsheet.worksheet("Contacts")
@@ -1345,7 +1347,7 @@ def server(input: Inputs, output: Outputs, session: Session):
 
             ui.notification_show(
                 "Votre message a bien été envoyé. Nous vous répondrons dans les plus brefs délais.",
-                type="message",
+                "message",
                 duration=5
             )
 
