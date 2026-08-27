@@ -21,7 +21,7 @@ def suggestion_tab_ui():
         ui.input_text(
             "doc_name",
             "Nom du document *",
-            placeholder="Ex : Code du travail Burkina 2024"
+            placeholder="Ex : Code du travail Burkina"
         ),
 
         ui.input_text_area(
