@@ -1351,10 +1351,13 @@ def server(input: Inputs, output: Outputs, session: Session):
                 message
             ])
 
+            # ✅ CORRECTION : Nouvelle syntaxe ui.notification
             ui.notification_show(
-                "Votre message a bien été envoyé. Nous vous répondrons dans les plus brefs délais.",
-                "message",
-                duration=5
+                ui.notification(
+                    "Votre message a bien été envoyé. Nous vous répondrons dans les plus brefs délais.",
+                    type="message",
+                    duration=5
+                )
             )
 
             ui.update_text("contact_nom", value="")
@@ -1363,11 +1366,15 @@ def server(input: Inputs, output: Outputs, session: Session):
 
         except Exception as e:
             print(f"[ERREUR CONTACT] {e}")
+            # ✅ CORRECTION : Aussi pour l'erreur
             ui.notification_show(
-                "Une erreur est survenue lors de l'envoi. Veuillez réessayer.",
-                type="error",
-                duration=5
+                ui.notification(
+                    "Une erreur est survenue lors de l'envoi. Veuillez réessayer.",
+                    type="error",
+                    duration=5
+                )
             )
+    
       
      ## ── LOGO HAKILI LAB ─────────────────────────────────────────────   
     from pathlib import Path
