@@ -1299,7 +1299,13 @@ def server(input: Inputs, output: Outputs, session: Session):
             ])
 
             # --- Notification e-mail ---
-            envoyer_notification_suggestion(nom, email, description, nom_fichier)
+            envoyer_notification_suggestion(
+    nom=nom,
+    email=email,
+    description=description,
+    nom_fichier=nom_fichier,
+    chemin_fichier=chemin_local 
+)
 
             # --- Notification à l'écran ---
             ui.notification_show(

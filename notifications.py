@@ -4,9 +4,12 @@ import os
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from email.mime.base import MIMEBase
+from email import encoders
+from pathlib import Path
 
 
-def envoyer_notification_suggestion(nom: str, email: str, description: str, nom_fichier: str) -> bool:
+def envoyer_notification_suggestion(nom: str, email: str, description: str, nom_fichier: str, chemin_fichier: str = None) -> bool:
     """
     Envoie un e-mail de notification à un ou plusieurs administrateurs
     lorsqu'une suggestion de document est soumise.
@@ -26,9 +29,8 @@ def envoyer_notification_suggestion(nom: str, email: str, description: str, nom_
             return False
 
         # ---------------------------------------------------------------------
-        # Parsing des destinataires (support multi-adresses)
+        # Parsing des destinataires
         # ---------------------------------------------------------------------
-        # Accepte : "a@b.com, c@d.com" ou "a@b.com;c@d.com" ou "a@b.com"
         destinataires = [
             addr.strip()
             for addr in destinataires_brut.replace(";", ",").split(",")
@@ -40,7 +42,7 @@ def envoyer_notification_suggestion(nom: str, email: str, description: str, nom_
             return False
 
         # ---------------------------------------------------------------------
-        # Construction du message HTML
+        # Construction du message multipart
         # ---------------------------------------------------------------------
         sujet = f"📄 Nouvelle suggestion de document — {nom or 'Anonyme'}"
 
@@ -73,24 +75,50 @@ def envoyer_notification_suggestion(nom: str, email: str, description: str, nom_
         </html>
         """
 
-        msg = MIMEMultipart("alternative")
+        # Créer le message
+        msg = MIMEMultipart("mixed")
         msg["Subject"] = sujet
         msg["From"] = smtp_user
-        # Les destinataires sont joints par une virgule dans l'en-tête
         msg["To"] = ", ".join(destinataires)
+
+        # Attacher le corps HTML
         msg.attach(MIMEText(corps_html, "html", "utf-8"))
 
         # ---------------------------------------------------------------------
-        # Envoi unique vers toutes les adresses
+        # AJOUTER LE FICHIER EN PIÈCE JOINTE
         # ---------------------------------------------------------------------
-        with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
+        if chemin_fichier and Path(chemin_fichier).exists():
+            try:
+                # Lire le fichier
+                with open(chemin_fichier, "rb") as f:
+                    part = MIMEBase("application", "octet-stream")
+                    part.set_payload(f.read())
+                    encoders.encode_base64(part)
+                    
+                    # Utiliser le nom original
+                    nom_piece_jointe = nom_fichier or Path(chemin_fichier).name
+                    part.add_header(
+                        "Content-Disposition",
+                        f"attachment; filename=\"{nom_piece_jointe}\""
+                    )
+                    msg.attach(part)
+                    print(f"[NOTIFICATIONS] 📎 Fichier joint : {nom_piece_jointe}")
+            except Exception as e:
+                print(f"[NOTIFICATIONS] ⚠️ Erreur attachement : {e}")
+        else:
+            print(f"[NOTIFICATIONS] ⚠️ Fichier non trouvé : {chemin_fichier}")
+
+        # ---------------------------------------------------------------------
+        # Envoi
+        # ---------------------------------------------------------------------
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
             server.starttls()
             server.login(smtp_user, smtp_pass)
             server.sendmail(smtp_user, destinataires, msg.as_string())
 
-        print(f"[NOTIFICATIONS] E-mail envoyé à {len(destinataires)} destinataire(s) : {', '.join(destinataires)}")
+        print(f"[NOTIFICATIONS] ✅ E-mail envoyé à {len(destinataires)} destinataire(s) : {', '.join(destinataires)}")
         return True
 
     except Exception as e:
-        print(f"[NOTIFICATIONS] Erreur lors de l'envoi de l'e-mail : {e}")
+        print(f"[NOTIFICATIONS] ❌ Erreur : {e}")
         return False
