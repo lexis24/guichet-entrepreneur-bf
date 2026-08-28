@@ -921,7 +921,7 @@ app_ui = ui.page_fillable(
         ui.div(
             ui.tags.h1(
                 "LE GUICHET DE L'ENTREPRENEUR",
-                ui.tags.span(" — BURKINA FASO", class_="header-country"),
+                ui.tags.span(" BURKINA FASO", class_="header-country"),
                 ui.tags.img(
                     src="burkina-faso-flag-png-large.png",
                     alt="Burkina Faso",

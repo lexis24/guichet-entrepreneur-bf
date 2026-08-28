@@ -973,7 +973,7 @@ def about_modal_ui():
                     **{"data-bs-dismiss": "modal", "aria-label": "Fermer"}
                 ),
                 ui.h2("À propos", class_="about-titre"),
-                ui.p("Le Guichet de l'Entrepreneur — Burkina Faso", class_="about-sous-titre"),
+                ui.p("Le Guichet de l'Entrepreneur : Burkina Faso", class_="about-sous-titre"),
                 ui.tags.img(
                                     src="burkina-faso-flag-png-large.png",
                                     alt="Burkina Faso",
