@@ -22,6 +22,8 @@ from datetime import datetime
 import json
 import shutil
 from notifications import envoyer_notification_suggestion
+from voice_dictation import init_voice_dictation, voice_dictation_ui
+
 
 
 
@@ -472,7 +474,7 @@ app_ui = ui.page_fillable(
           color: #ffffff;
         }
 
-                /* ── AVATAR BOT : remplace le robot par le drapeau ───────────── */
+        /* ── AVATAR BOT : remplace le robot par le drapeau ───────────── */
         
         /* 1. Cache le SVG robot de l'assistant dans shiny-chat */
         .shiny-chat-message.assistant-message .message-icon svg,
@@ -762,10 +764,11 @@ app_ui = ui.page_fillable(
           font-size: 14px;
           cursor: pointer;
           flex-shrink: 0;
-          transition: background-color 0.2s;
+          transition: background-color 0.2s; 
         }
         .shiny-chat-input-container button:hover,
         .chat-input-container button:hover { background-color: #154360; }
+
 
         /* ── BARRE DE NOTATION ───────────────────────────────────────── */
         .rating-bar {
@@ -1075,7 +1078,12 @@ ui.div(
                     style="display:none;"
                 ),
                 # Chat principal
-                ui.chat_ui("chat", width="100%", height="100%"),
+                ui.chat_ui(
+                    "chat",
+                    width="100%",
+                    height="100%",
+                    footer=voice_dictation_ui(target_input_id="chat_user_input"),
+                ),
                 class_="chat-messages-wrapper"
             ),
 
@@ -1114,10 +1122,17 @@ def server(input: Inputs, output: Outputs, session: Session):
         max_tokens=4096,         
         reasoning= "low"
     )
-
+    
     chat = ui.Chat(
         id="chat",
         messages=["Bonjour et bienvenue ! Vous voulez créer votre entreprise, comprendre vos obligations fiscales ou connaître vos droits en tant qu'employeur au Burkina Faso ? Choisissez une thématique et posez votre question. Je suis prêt !"]
+    )
+    init_voice_dictation(
+        input,
+        output,
+        session,
+        target_input_id="chat_user_input",
+        chat=chat,
     )
 
     derniere_ligne = reactive.Value(None)

@@ -14,3 +14,4 @@ reportlab
 python-docx
 markdown
 beautifulsoup4
+groq>=0.4.0

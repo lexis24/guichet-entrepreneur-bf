@@ -23,6 +23,7 @@ Chatbot intelligent basé sur une architecture **RAG (Retrieval-Augmented Genera
     - [1. Créer le fichier `.env`](#1-créer-le-fichier-env)
     - [2. Préparer la base Neon](#2-préparer-la-base-neon)
     - [3. Configurer Google Sheets](#3-configurer-google-sheets)
+    - [Dictée vocale](#dictée-vocale)
   - [Indexation des documents](#indexation-des-documents)
     - [Organisation des documents](#organisation-des-documents)
     - [Lancer l'indexation](#lancer-lindexation)
@@ -51,6 +52,7 @@ Chatbot intelligent basé sur une architecture **RAG (Retrieval-Augmented Genera
 | **Logging** | Historique complet (question, réponse, thématique, note) dans Google Sheets |
 | **Export** | Téléchargement de la conversation en PDF ou Word |
 | **Responsive** | Interface adaptée mobile avec sidebar rétractable |
+| **Dictée vocale** | Transcription en français dans la zone de composition grâce à Groq Whisper |
 
 ---
 
@@ -140,6 +142,7 @@ Chatbot intelligent basé sur une architecture **RAG (Retrieval-Augmented Genera
 
 - Python **3.11+**
 - Un compte [Anthropic](https://console.anthropic.com) (clé API Claude)
+- Un compte [Groq](https://console.groq.com) avec une clé API (pour la dictée vocale)
 - Un compte [Voyage AI](https://dashboard.voyageai.com) (clé API embeddings + reranking)
 - Un projet [Neon](https://neon.tech) avec l'extension `pgvector` activée
 - Un compte de service Google avec accès à un Google Sheet (pour le logging)
@@ -176,9 +179,30 @@ ANTHROPIC_API_KEY=sk-ant-...
 VOYAGE_API_KEY=pa-...
 DATABASE_URL=postgresql://user:password@ep-xxxx.region.aws.neon.tech/neondb?sslmode=require
 GOOGLE_SHEET_ID=identifiant_de_votre_google_sheet
+GROQ_API_KEY=gsk_...
 ```
 
 > **Ne jamais committer le fichier `.env`** — il est déjà listé dans le `.gitignore`.
+
+### Dictée vocale
+
+Le bouton microphone est intégré dans la barre de composition du chat, à côté
+du bouton d'envoi. Cliquez dessus pour démarrer ou arrêter l'enregistrement.
+L'audio est envoyé à Groq Whisper (`whisper-large-v3`, langue `fr`) pour la
+transcription finale. Groq Whisper est l'unique moteur de transcription ; le
+texte est inséré dans le champ de saisie après l'arrêt de l'enregistrement.
+
+La dictée nécessite :
+
+- la variable `GROQ_API_KEY` dans `.env` ;
+- l'autorisation d'accès au microphone dans le navigateur ;
+- un navigateur Chromium moderne compatible avec `MediaRecorder` (Chrome ou
+  Edge recommandés).
+
+En cas d'erreur d'accès au microphone ou de transcription, un message d'erreur
+est affiché dans l'application. Le fichier [voice_dictation.py](voice_dictation.py)
+contient toute la logique backend, JavaScript et UI ; son initialisation est
+appelée depuis [app.py](app.py).
 
 ### 2. Préparer la base Neon
 
@@ -273,6 +297,7 @@ guichet-entrepreneur-bf/
 ├── app.py                      # Application Shiny principale (UI + serveur)
 ├── index_builder_neon.py       # Script d'indexation vers Neon + Voyage AI
 ├── questions_suggestions.py    # Banque de questions suggérées par thématique
+├── voice_dictation.py          # Capture audio et transcription Groq Whisper
 ├── requirements.txt            # Dépendances Python
 ├── Dockerfile                  # Image Docker pour le déploiement
 ├── .env                        # Variables d'environnement (non versionné)
