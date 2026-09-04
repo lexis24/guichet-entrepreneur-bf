@@ -909,6 +909,14 @@ app_ui = ui.page_fillable(
             eval(msg.code);
         });
     """),
+    ui.head_content(
+        ui.tags.link(rel="icon", type="image/png", href="logo_Guichet.png"),
+        ui.tags.link(rel="apple-touch-icon", href="logo_Guichet.png"),
+        ui.tags.meta(
+            name="apple-mobile-web-app-title",
+            content="Le Guichet de l'Entrepreneur"
+        )
+    ),
 
     # ── HEADER ───────────────────────────────────────────────────────────
             ui.tags.header(
