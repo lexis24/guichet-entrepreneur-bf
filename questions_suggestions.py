@@ -1,6 +1,8 @@
 
 # Banque de questions suggérées par thématique
 
+import random
+
 QUESTIONS_PAR_THEME = {
     "fiscalite_finances_publiques": [
         "Quel est le taux de TVA applicable au Burkina Faso ?",
@@ -197,25 +199,156 @@ THEMATIQUES_KEYS = {
     "Services essentiels et réseaux (eau, électricité, Internet et hydrocarbures)":"services_essentiels_reseaux",
 }
 
-def get_questions_suggerees(themes_labels: list) -> list:
+# ============================================================
+# Banque de demandes suggérées pour le MODE COACH
+# ------------------------------------------------------------
+# Le mode Coach n'attend pas une question informative mais un OBJECTIF à
+# accompagner. Les formulations sont donc orientées « parcours » plutôt que
+# « définition ».
+# ============================================================
+
+DEMANDES_COACH_PAR_THEME = {
+    "fiscalite_finances_publiques": [
+        "Guide-moi étape par étape pour mettre mon entreprise en règle sur le plan fiscal.",
+        "Accompagne-moi pour préparer et déposer ma déclaration de TVA.",
+        "Aide-moi à choisir le régime d'imposition adapté à mon activité.",
+        "Construis-moi une feuille de route pour mes obligations fiscales de première année.",
+        "Aide-moi à préparer les documents à fournir en cas de contrôle fiscal.",
+    ],
+    "droit_ohada_societes": [
+        "Guide-moi étape par étape pour créer une SARL.",
+        "Aide-moi à choisir entre SA, SARL et entreprise individuelle.",
+        "Accompagne-moi dans la préparation des statuts de ma société.",
+        "Construis-moi le parcours d'immatriculation au RCCM.",
+        "Guide-moi dans la procédure de modification des statuts de ma société.",
+        "Accompagne-moi pour fermer légalement mon entreprise.",
+    ],
+    "entrepreneuriat_creation": [
+        "Je veux créer mon entreprise au Burkina Faso : par quoi dois-je commencer ?",
+        "Guide-moi étape par étape dans les formalités au CEFORE.",
+        "Accompagne-moi pour obtenir mon numéro IFU.",
+        "Aide-moi à structurer mon projet entrepreneurial.",
+        "Construis-moi une feuille de route pour créer une entreprise individuelle.",
+        "Accompagne-moi dans la préparation de mon business plan.",
+    ],
+    "finance_banque_investissement": [
+        "Accompagne-moi pour préparer un dossier de demande de financement bancaire.",
+        "Guide-moi dans les démarches pour bénéficier du code des investissements.",
+        "Aide-moi à identifier les étapes pour obtenir une garantie de crédit.",
+        "Construis-moi un parcours pour financer le lancement de mon activité.",
+    ],
+    "marche_publics": [
+        "Guide-moi étape par étape pour soumissionner à un marché public.",
+        "Accompagne-moi pour obtenir un agrément technique.",
+        "Aide-moi à réunir les pièces administratives d'une candidature.",
+        "Construis-moi le parcours d'immatriculation dans la commande publique.",
+        "Guide-moi dans la procédure de contestation d'une attribution de marché.",
+    ],
+    "commerce_douane_normalisation": [
+        "Guide-moi étape par étape pour importer des marchandises.",
+        "Accompagne-moi dans la procédure d'exportation de mes produits.",
+        "Aide-moi à obtenir un certificat de conformité pour mon produit.",
+        "Construis-moi le parcours de dédouanement d'une marchandise.",
+        "Accompagne-moi pour obtenir une licence d'importation.",
+    ],
+    "droit_social_travail": [
+        "Guide-moi étape par étape pour embaucher mon premier salarié.",
+        "Accompagne-moi pour déclarer un salarié à la CNSS.",
+        "Aide-moi à préparer un contrat de travail conforme.",
+        "Construis-moi le parcours d'une procédure de licenciement légale.",
+        "Accompagne-moi pour mettre mon entreprise en règle sur la sécurité au travail.",
+    ],
+    "statistiques_etudes_rapports": [
+        "Accompagne-moi pour réaliser une étude de marché sur mon secteur.",
+        "Guide-moi pour analyser les indicateurs économiques avant d'investir.",
+        "Aide-moi à construire une étude sectorielle étape par étape.",
+    ],
+    "services_essentiels_reseaux": [
+        "Guide-moi étape par étape pour raccorder mon local au réseau électrique.",
+        "Accompagne-moi pour obtenir un branchement d'eau potable professionnel.",
+        "Aide-moi à préparer l'ouverture d'une station-service.",
+        "Construis-moi le parcours pour enregistrer un nom de domaine .bf.",
+        "Accompagne-moi pour résilier mes abonnements en cas de fermeture.",
+    ],
+}
+
+
+#: Nombre de suggestions présentées quand AUCUNE thématique n'est choisie.
+#: Sans thématique, la banque compte 160 questions (mode Assistant) : une
+#: liste de cette taille n'est pas parcourable. On propose un panachage
+#: court, équilibré entre thématiques, que l'utilisateur peut renouveler en
+#: changeant de filtre. Dès qu'une thématique est sélectionnée, la liste
+#: complète de cette thématique est affichée (≈20 questions).
+NB_SUGGESTIONS_SANS_THEME = 9
+
+
+def _panachage(banque: dict, total: int) -> list:
+    """Sélectionne un échantillon varié : une question par thématique, en tour.
+
+    Le tirage est aléatoire à l'intérieur de chaque thématique, mais la
+    répartition entre thématiques est garantie — on ne veut pas neuf
+    questions de fiscalité.
+    """
+    par_theme = {
+        cle: random.sample(questions, len(questions))
+        for cle, questions in banque.items()
+        if questions
+    }
+
+    echantillon = []
+    tour = 0
+    while len(echantillon) < total and par_theme:
+        for cle in list(par_theme):
+            if tour < len(par_theme[cle]):
+                echantillon.append(par_theme[cle][tour])
+                if len(echantillon) >= total:
+                    break
+        tour += 1
+        if tour > max((len(v) for v in par_theme.values()), default=0):
+            break
+    return echantillon
+
+
+def get_questions_suggerees(themes_labels: list, mode: str = "assistant") -> list:
     """
     Retourne la liste de questions suggérées selon les thématiques choisies.
-    
-    - Si themes_labels est vide → toutes les questions
-    - Si une ou plusieurs thématiques → questions filtrées
+
+    - Si themes_labels est vide → un panachage court et varié
+      (``NB_SUGGESTIONS_SANS_THEME``), plutôt que les 160 questions de la
+      banque, illisibles dans un menu déroulant
+    - Si une ou plusieurs thématiques → toutes les questions de ces
+      thématiques (comportement inchangé)
+    - ``mode`` vaut "assistant" (défaut, comportement historique) ou "coach" :
+      en mode Coach, les suggestions sont des objectifs à accompagner plutôt
+      que des questions informatives.
     """
+    banque = (
+        DEMANDES_COACH_PAR_THEME
+        if str(mode).strip().lower() == "coach"
+        else QUESTIONS_PAR_THEME
+    )
+
     if not themes_labels:
-        # Aucune thématique → toutes les questions
-        toutes = []
-        for questions in QUESTIONS_PAR_THEME.values():
-            toutes.extend(questions)
-        return toutes
+        return _panachage(banque, NB_SUGGESTIONS_SANS_THEME)
 
     # Filtrer selon les thématiques choisies
     questions_filtrees = []
     for label in themes_labels:
         key = THEMATIQUES_KEYS.get(label)
-        if key and key in QUESTIONS_PAR_THEME:
-            questions_filtrees.extend(QUESTIONS_PAR_THEME[key])
+        if key and key in banque:
+            questions_filtrees.extend(banque[key])
 
     return questions_filtrees
+
+
+def toutes_les_questions(mode: str = "assistant") -> list:
+    """Banque complète, sans échantillonnage (tests, outillage, export)."""
+    banque = (
+        DEMANDES_COACH_PAR_THEME
+        if str(mode).strip().lower() == "coach"
+        else QUESTIONS_PAR_THEME
+    )
+    toutes = []
+    for questions in banque.values():
+        toutes.extend(questions)
+    return toutes

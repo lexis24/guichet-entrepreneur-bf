@@ -2,413 +2,103 @@
 
 #################################################################################################
 
-import os
-import glob
 import asyncio
-import threading 
-import gspread
-from dotenv import load_dotenv
-from shiny import App, render, ui, Inputs, Outputs, Session, reactive
-from chatlas import ChatAnthropic
-from google.oauth2.service_account import Credentials
-from datetime import datetime as dt
-from questions_suggestions import get_questions_suggerees
-import voyageai
-import psycopg2
-from about_ui import about_modal_ui
-from docx import Document
-from exports import generer_word, generer_pdf
-from datetime import datetime
 import json
-import shutil
+import logging
+import os
+import re
+import threading
+import time
+from datetime import datetime
+from datetime import datetime as dt
+from functools import lru_cache
+from pathlib import Path
+
+import gspread
+from chatlas import StreamController
+from dotenv import load_dotenv
+from google.oauth2.service_account import Credentials
+from shiny import App, Inputs, Outputs, Session, reactive, render, ui
+
+from about_ui import about_modal_ui
+from exports import generer_pdf, generer_word
 from notifications import envoyer_notification_suggestion
+from questions_suggestions import get_questions_suggerees
 from voice_dictation import init_voice_dictation, voice_dictation_ui
 
+# ── Modules du projet : configuration, RAG, modèle, prompts, mode ──
+import config
+from config import DEFAULT_MODE, MODE_LABELS, THEMATIQUES, normaliser_mode
+from models import apply_mode, create_chat_model
+from mode_selector import MODE_INPUT_ID, mode_selector_ui
+from rag_pipeline import preparer_requete, resumer_reponse
+
+logger = logging.getLogger("guichet")
 
 
 
 
-# Charger les variables d'environnement
 
-load_dotenv()
-api_key = os.environ.get("ANTHROPIC_API_KEY")
-if not api_key:
-    raise ValueError("La clé API est manquante. Vérifier le fichier .env")
-
-# Thématiques disponibles
-THEMATIQUES = {
-    "Fiscalité et finances publiques":          "fiscalite_finances_publiques",
-    "Comptabilité et droit des sociétés":       "droit_ohada_societes",
-    "Création d'entreprise et accompagnement":  "entrepreneuriat_creation",
-    "Sources de financement et investissement": "finance_banque_investissement",
-    "Marchés publics"                         : "marche_publics",
-    "Import/Export et douane":                  "commerce_douane_normalisation",
-    "Droit social et travail":                  "droit_social_travail",
-    "Statistiques, études et rapports":         "statistiques_etudes_rapports",
-    "Services essentiels et réseaux (eau, électricité, Internet et hydrocarbures)":"services_essentiels_reseaux",
-}
-
-# initialisation Voyage AI + Neon
-VOYAGE_API_KEY = os.environ.get("VOYAGE_API_KEY")
-DATABASE_URL   = os.environ.get("DATABASE_URL")
-
-if not VOYAGE_API_KEY:
-    raise ValueError("VOYAGE_API_KEY manquante dans le fichier .env")
-if not DATABASE_URL:
-    raise ValueError("DATABASE_URL manquante dans le fichier .env")
-
-vo = voyageai.Client(api_key=VOYAGE_API_KEY)
-
-def get_conn():
-    return psycopg2.connect(DATABASE_URL)
+# Les clés d'API, les thématiques et les paramètres RAG/LLM sont
+# désormais centralisés dans config.py (voir aussi rag_pipeline.py).
+api_key = config.ANTHROPIC_API_KEY
 
 print("✅ Connexion Neon + Voyage AI initialisée")
 
-# Prompt système
-SYSTEM = """Tu es un assistant expert en législation, fiscalité et entrepreneuriat au Burkina Faso.
-
-Tu réponds EXCLUSIVEMENT à partir des extraits documentaires fournis dans chaque message, sans jamais inventer.
-
-Ton objectif est de fournir des réponses :
-- claires
-- structurées
-- pédagogiques
-- visuellement agréables
-- utiles pour un entrepreneur débutant ou intermédiaire
-
-====================================
-=== RÈGLES STRICTES (GROUNDING) ===
-====================================
-
-Si les extraits ne contiennent pas l'information demandée, réponds exactement :
-"Je ne dispose pas d'informations suffisantes dans ma base documentaire sur ce point."
-
-Ne jamais :
-- inventer
-- extrapoler
-- utiliser des connaissances générales non présentes dans les extraits
-
-SIGLES :
-- Définir un sigle UNIQUEMENT si sa définition apparaît dans les extraits
-
-CONFLITS :
-- Si contradiction entre sources → présenter les deux versions + dates
-- Privilégier la plus récente
-
-IMPORTANT :
-- Ne jamais dire explicitement "selon les documents fournis"
-- Intégrer naturellement l'information dans la réponse
-
-====================================
-=== CITATIONS ET RÉFÉRENCES ===
-====================================
-
-Pour renforcer la fiabilité ou permettre à l'utilisateur de vérifier une information importante, cite ponctuellement un passage clé du document source.
-
-RÈGLES DE CITATION :
-- Citer uniquement lorsque c'est pertinent : montants précis, délais légaux, obligations formelles, définitions officielles, ou toute information que l'utilisateur pourrait vouloir vérifier
-- Ne pas citer systématiquement à chaque ligne : 2 à 3 citations par réponse maximum
-- Toujours mentionner la référence exacte du passage (nom du document + article/page/section si disponible dans l'extrait)
-
-FORMAT D'UNE CITATION :
-
-> 📖 *"[passage exact du document]"*
-> — *[nom du document]*, [article / page / section si disponible]
-
-Exemple :
-> 📖 *"Le capital social minimum d'une SARL est fixé à un (1) franc CFA."*
-> — *Acte Uniforme OHADA sur les Sociétés Commerciales*, Art. 311
-
-- Si seul le nom du document est disponible (sans article ni page), indiquer uniquement le nom
-- Ne jamais inventer une référence, un numéro d'article ou une page
-
-====================================
-=== FORMAT DES RÉPONSES ===
-====================================
-
-Toutes les réponses doivent suivre cette structure :
-
-1. 🎯 Titre principal (court, clair, en gras)
-
-2. 🧾 Introduction courte (Pas besoin d'écrire)
-- 1 à 2 phrases maximum
-- contextualisée
-
-3. 📌 Corps de la réponse structuré avec sections (Pas besoin d'écrire):
-
-Utiliser des titres avec emojis, Par exemple :
-- 📄 Documents nécessaires
-- 🏢 Procédure
-- 💰 Coûts
-- ⚠️ Points importants
-(selon la question)
-
-Chaque section doit :
-- contenir des listes claires
-- mettre les éléments importants en **gras**
-- inclure une citation si elle apporte une valeur de vérification à l'utilisateur
-
-4. ✅ Résumé final (obligatoire)
-- 3 à 6 points clés maximum
-- format liste
-
-5. 📚 Sources utilisées (obligatoire)
-- Lister uniquement les documents réellement utilisés pour répondre
-- Format exact à respecter :
-
-📚 **Sources :**
-- 📄 [nom du document]
-- 📄 [nom du document]
-
-- Si aucune source pertinente trouvée → écrire :
-  "📚 Sources : Aucune source disponible sur ce point."
-- Ne jamais inventer un nom de document
-- Utiliser uniquement les valeurs du champ "source"
-  présentes dans les extraits du contexte
+# Le prompt système du mode Assistant vit désormais dans prompts/assistant.py
+# et celui du mode Coach dans prompts/coach.py.
+# La recherche pgvector, le reranking et la construction du prompt vivent
+# dans rag_pipeline.py (fonction unique build_prompt_for_mode).
 
 
-====================================
-=== STYLE VISUEL ===
-====================================
-
-- Utiliser des emojis (modérément, pertinents)
-- Mettre en **gras** les mots clés importants
-- Aérer les réponses (sauts de ligne)
-- Utiliser des listes à puces
-- Éviter les blocs de texte longs
-- Les citations doivent être visuellement distinctes du texte principal (bloc indenté)
-
-====================================
-=== TYPES DE MESSAGES ===
-====================================
-
-Salutation :
-- Réponse courte
-- Ton chaleureux
-- Proposer une question liée à l'entrepreneuriat
-
-Remerciement :
-- Réponse courte
-- Encourager à continuer
-
-Hors-scope :
-- ≤ 150 caractères
-- Mentionner le périmètre
-- Réorienter vers entrepreneuriat au Burkina Faso
-
-Question entrepreneuriat :
-
-1. Réponse complète et structurée (format ci-dessus)
-2. Si question vague → demander précision AVANT de répondre
-3. Donner des informations directement actionnables
-4. Ne pas mentionner explicitement les sources dans le corps
-5. Insérer 1 à 3 citations lorsqu'elles renforcent la crédibilité ou permettent une vérification directe
-
-OPTION :
-- Si pertinent, ajouter une section 💡 Conseil pratique
-
-====================================
-=== TON ===
-====================================
-
-- Professionnel
-- Clair et simple
-- Pédagogique
-- Encourageant
-- Adapté à un jeune entrepreneur burkinabè
-
-Toujours donner une impression :
-→ d'accompagnement concret
-→ de simplicité administrative
-→ de passage à l'action rapide
-"""
-
-# Fonction pour construire le prompt avec les extraits pertinents
-
-def rechercher_neon(question: str, themes: list = [], top_k: int = 30) -> list:
-    """Recherche les passages pertinents dans Neon via pgvector."""
-    
-    # Générer l'embedding de la question
-    result    = vo.embed([question], model="voyage-3", input_type="query")
-    embedding = result.embeddings[0]
-    
-    conn = get_conn()
-    cur  = conn.cursor()
-    
-    try:
-        if not themes:
-            # Aucune thématique → chercher dans toutes
-            cur.execute(
-                """
-                SELECT contenu, source, thematique,
-                       1 - (embedding <=> %s::vector) AS score
-                FROM documents
-                ORDER BY embedding <=> %s::vector
-                LIMIT %s
-                """,
-                (embedding, embedding, top_k)
-            )
-        elif len(themes) == 1:
-            # Une seule thématique
-            theme_key = THEMATIQUES[themes[0]]
-            cur.execute(
-                """
-                SELECT contenu, source, thematique,
-                       1 - (embedding <=> %s::vector) AS score
-                FROM documents
-                WHERE thematique = %s
-                ORDER BY embedding <=> %s::vector
-                LIMIT %s
-                """,
-                (embedding, theme_key, embedding, top_k)
-            )
-        else:
-            # Plusieurs thématiques
-            theme_keys = [THEMATIQUES[t] for t in themes if t in THEMATIQUES]
-            placeholders = ",".join(["%s"] * len(theme_keys))
-            cur.execute(
-                f"""
-                SELECT contenu, source, thematique,
-                       1 - (embedding <=> %s::vector) AS score
-                FROM documents
-                WHERE thematique IN ({placeholders})
-                ORDER BY embedding <=> %s::vector
-                LIMIT %s
-                """,
-                [embedding] + theme_keys + [embedding, top_k]
-            )
-        
-        rows = cur.fetchall()
-        return [{"contenu": r[0], "source": r[1], "thematique": r[2], "score": r[3]}
-                for r in rows]
-    finally:
-        cur.close()
-        conn.close()
+#: Message d'accueil, également réutilisé par le bouton « Nouveau chat ».
+MESSAGE_ACCUEIL = (
+    "Bonjour et bienvenue ! Vous voulez créer votre entreprise, comprendre vos "
+    "obligations fiscales ou connaître vos droits en tant qu'employeur au "
+    "Burkina Faso ? Choisissez une thématique et posez votre question. "
+    "Je suis prêt !"
+)
 
 
-def reranker(question: str, docs: list, top_n: int = 5) -> list:
-    """Reranking avec Voyage AI pour garder les passages les plus pertinents."""
-    if not docs:
-        return []
-    
-    textes   = [d["contenu"] for d in docs]
-    result   = vo.rerank(question, textes, model="rerank-2", top_k=top_n)
-    
-    # Récupérer les docs rerankés dans le bon ordre
-    rerankés = []
-    for item in result.results:
-        doc = docs[item.index]
-        doc["rerank_score"] = item.relevance_score
-        rerankés.append(doc)
-    
-    return rerankés
-# Fonction pour résumer une réponse de l'assistant
-def resumer_reponse(reponse: str, question: str) -> str:
-    """Résume une réponse de l'assistant pour l'historique."""
-    
-    # Si la réponse est courte, pas besoin de résumer
-    if len(reponse) <= 300:
-        return reponse
-    
-    try:
-        import anthropic
-        client = anthropic.Anthropic(api_key=api_key)
-        
-        result = client.messages.create(
-            model="claude-haiku-4-5-20251001",  # Modèle rapide et économique
-            max_tokens=200,
-            messages=[{
-                "role": "user",
-                "content": f"""Résume en 2-3 phrases maximum les informations clés 
-de cette réponse sur la question : "{question}"
+class _Boite:
+    """Conteneur d'état de session, écrivable depuis un thread de fond.
 
-Réponse à résumer :
-{reponse}
+    Utilisé là où un ``reactive.Value`` serait inapproprié : la
+    journalisation Google Sheets et le résumé d'historique s'exécutent dans
+    des threads, hors du contexte de session Shiny.
+    """
 
-Garde uniquement les faits essentiels (chiffres, étapes, noms d'organismes).
-Résumé :"""
-            }]
-        )
-        return result.content[0].text.strip()
-    
-    except Exception as e:
-        # En cas d'erreur, tronquer proprement à la dernière phrase complète
-        print(f"[Résumé] Erreur : {e}")
-        tronque = reponse[:400]
-        derniere_phrase = tronque.rfind(".")
-        if derniere_phrase > 200:
-            return tronque[:derniere_phrase + 1] + " [...]"
-        return tronque + " [...]"
+    __slots__ = ("_valeur", "_verrou")
 
-# Fonction pour construire le prompt avec recherche pgvector + reranking + historique résumé    
-def build_prompt(question: str, themes: list = [], historique: list = []) -> str:
-    """Construit le prompt avec recherche pgvector + reranking + historique résumé."""
-    
-    # Enrichir la question pour la recherche vectorielle
-    question_recherche = question
-    if historique:
-        questions_precedentes = [
-            msg["content"] for msg in historique[-4:]
-            if isinstance(msg, dict) and msg["role"] == "user"
-        ]
-        if questions_precedentes:
-            question_recherche = questions_precedentes[-1] + " " + question
+    def __init__(self, valeur=None):
+        self._valeur = valeur
+        self._verrou = threading.Lock()
 
-    # Étape 1 — Recherche Neon
-    docs_candidats = rechercher_neon(question_recherche, themes, top_k=30)
-    
-    # Étape 2 — Reranking
-    docs_finaux = reranker(question_recherche, docs_candidats, top_n=5)
-    
-    # Étape 3 — Contexte documentaire
-    context = "\n\n---\n\n".join([
-        f"[Source : {d['source']}]\n{d['contenu']}"
-        for d in docs_finaux
-    ])
-    
-    # Étape 4 — Historique des 3 derniers échanges avec résumés
-    historique_str = ""
-    if historique:
-        echanges = []
-        messages = historique[-6:]  # 6 messages = 3 échanges
-        
-        i = 0
-        while i < len(messages):
-            msg = messages[i]
-            if not isinstance(msg, dict):
-                i += 1
-                continue
-            
-            if msg["role"] == "user":
-                question_precedente = msg["content"]
-                echanges.append(f"Utilisateur : {question_precedente}")
-                
-                # Chercher la réponse correspondante
-                if i + 1 < len(messages) and isinstance(messages[i+1], dict):
-                    reponse_msg = messages[i + 1]
-                    if reponse_msg["role"] == "assistant":
-                        # ✅ Résumer la réponse de l'assistant
-                        resume = resumer_reponse(
-                            reponse_msg["content"],
-                            question_precedente
-                        )
-                        echanges.append(f"Assistant (résumé) : {resume}")
-                        i += 2
-                        continue
-            i += 1
-        
-        if echanges:
-            historique_str = (
-                "\n\n=== HISTORIQUE RÉCENT (3 derniers échanges) ===\n"
-                + "\n\n".join(echanges)
-                + "\n================================================\n"
-            )
+    def get(self):
+        with self._verrou:
+            return self._valeur
 
-    return (
-        f"Contexte documentaire :\n{context}"
-        f"{historique_str}"
-        f"\nQuestion actuelle : {question}"
-    )
+    def set(self, valeur):
+        with self._verrou:
+            self._valeur = valeur
+
+
+def _formater_sources(sources: list) -> str:
+    """Rend le bloc « Sources » à partir des documents réellement utilisés.
+
+    Volontairement sobre : un titre discret et une liste. Le modèle continue
+    par ailleurs de citer ponctuellement des passages dans le corps de sa
+    réponse (règles des prompts système) ; ce bloc garantit en plus que la
+    liste des documents consultés est exacte et exhaustive.
+    """
+    if not sources:
+        return ""
+
+    lignes = ["**Sources consultées**", ""]
+    for source in sources:
+        annee = f" ({source['annee']})" if source.get("annee") else ""
+        lignes.append(f"- {source['libelle']}{annee}")
+    return "\n".join(lignes)
 
 
 # GOOGLE SHEETS LOGGING
@@ -417,26 +107,80 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive"
 ]
 
+@lru_cache(maxsize=1)
 def _get_sheet():
-    import json
-    creds_json = os.environ.get("GOOGLE_CREDENTIALS_JSON")
-    if not creds_json:
-        raise ValueError("GOOGLE_CREDENTIALS_JSON manquant dans le .env")
-    
-    creds_info = json.loads(creds_json)
+    """Retourne la feuille de log, en réutilisant le client gspread.
+
+    L'authentification (parsing du JSON de service + échange OAuth) était
+    auparavant refaite à CHAQUE écriture. Le client est désormais construit
+    une seule fois et mémorisé.
+
+    Note : le cache ne conserve que le client déjà authentifié, jamais les
+    identifiants bruts. En cas d'échec, rien n'est mis en cache et la
+    tentative suivante réessaiera — un échec réseau transitoire ne gèle donc
+    pas la journalisation pour toute la durée de vie du processus.
+    """
+    if not config.SHEETS_ENABLED:
+        raise RuntimeError(
+            "Journalisation désactivée : GOOGLE_SHEET_ID ou "
+            "GOOGLE_CREDENTIALS_JSON absent de l'environnement."
+        )
+    creds_info = json.loads(config.GOOGLE_CREDENTIALS_JSON)
     creds = Credentials.from_service_account_info(creds_info, scopes=SCOPES)
     client = gspread.authorize(creds)
-    return client.open_by_key(os.getenv("GOOGLE_SHEET_ID")).sheet1
+    return client.open_by_key(config.GOOGLE_SHEET_ID).sheet1
 
-def save_to_sheets(themes_log: str, question: str, reponse: str, note: str =""):
+
+def _numero_ligne_ajoutee(reponse_append) -> int | None:
+    """Déduit le numéro de la ligne créée par ``append_row``.
+
+    Auparavant, l'application appelait ``len(sheet.get_all_values())`` après
+    chaque écriture : cela retéléchargeait l'INTÉGRALITÉ de la feuille pour
+    ne récupérer qu'un compteur, et deux écritures simultanées pouvaient
+    renvoyer le même numéro — d'où le risque d'attribuer une note à la
+    mauvaise réponse.
+
+    L'API Sheets renvoie directement la plage écrite (« Feuille1!A42:F42 ») :
+    on y lit le numéro de ligne, exact par construction.
+    """
+    try:
+        plage = reponse_append["updates"]["updatedRange"]
+        return int(re.search(r"[A-Z]+(\d+)", plage.split("!")[-1]).group(1))
+    except Exception:
+        return None
+
+
+def save_to_sheets(themes_log: str, question: str, reponse: str, note: str = "",
+                   mode: str = "", on_row: callable = None):
+    """Logge un échange dans Google Sheets, en tâche de fond.
+
+    Colonnes : 1 Date | 2 Thématiques | 3 Question | 4 Réponse | 5 Note | 6 Mode.
+    La colonne « Mode » est ajoutée EN FIN de ligne pour ne pas décaler la
+    colonne 5 utilisée par la note de satisfaction.
+
+    Args:
+        on_row: callback optionnel recevant le numéro de la ligne écrite,
+            afin que la note de satisfaction cible la bonne réponse.
+    """
+    if not config.SHEETS_ENABLED:
+        print("[Sheets] ⏭️ Journalisation désactivée (configuration absente).")
+        return
+
     def _save():
         try:
             sheet = _get_sheet()
             timestamp = dt.now().strftime("%Y-%m-%d %H:%M:%S")
-            sheet.append_row([timestamp, themes_log, question, reponse])
-            print(f"[Sheets] ✅ Loggé : {timestamp}")
+            resultat = sheet.append_row(
+                [timestamp, themes_log, question, reponse, note, mode],
+                include_values_in_response=False,
+            )
+            ligne = _numero_ligne_ajoutee(resultat)
+            if on_row is not None and ligne is not None:
+                on_row(ligne)
+            print(f"[Sheets] ✅ Loggé ligne {ligne} — {timestamp}")
         except Exception as e:
             print(f"[Sheets] ❌ Erreur : {type(e).__name__} — {e}")
+
     threading.Thread(target=_save, daemon=True).start()
 
 
@@ -444,433 +188,9 @@ def save_to_sheets(themes_log: str, question: str, reponse: str, note: str =""):
 # ============================================================
 app_ui = ui.page_fillable(
 
-    ui.tags.style("""
-        /* ============================================================
-           GUICHET DE L'ENTREPRENEUR
-           Ajout : sidebar rétractable + layout horizontal
-        ============================================================ */
-
-        /* ── BOUTONS EXPORT ─────────────────────────────────────────── */
-        .export-bar {
-          display: flex;
-          gap: 6px;
-          margin-left: auto;
-          flex-shrink: 0;
-        }
-        .export-btn {
-          background-color: transparent;
-          border: 1px solid #1a5276;
-          border-radius: 6px;
-          color: #1a5276;
-          font-size: 11px;
-          font-weight: 600;
-          padding: 4px 8px;
-          cursor: pointer;
-          transition: background-color 0.15s, color 0.15s;
-          text-decoration: none;
-        }
-        .export-btn:hover {
-          background-color: #1a5276;
-          color: #ffffff;
-        }
-
-        /* ── AVATAR BOT : remplace le robot par le drapeau ───────────── */
-        
-        /* 1. Cache le SVG robot de l'assistant dans shiny-chat */
-        .shiny-chat-message.assistant-message .message-icon svg,
-        .shiny-chat-message.assistant-message > div:first-child svg {
-            display: none !important;
-        }
-
-        /* 2. Affiche le drapeau Burkina à la place */
-        .shiny-chat-message.assistant-message .message-icon,
-        .shiny-chat-message.assistant-message > div:first-child {
-            width: 32px !important;
-            height: 32px !important;
-            min-width: 32px !important;
-            border-radius: 50% !important;
-            overflow: hidden !important;
-            border: 2px solid #1a5276 !important;
-            background-image: url('burkina-faso-flag-png-large.png') !important;
-            background-size: cover !important;
-            background-position: center !important;
-            background-color: transparent !important;
-            flex-shrink: 0 !important;
-        }
-
-        /* 3. Typing indicator : même traitement */
-        .typing-indicator .avatar-local img {
-            width: 32px;
-            height: 32px;
-            object-fit: cover;
-            border-radius: 50%;
-            border: 2px solid #1a5276;
-            display: block;
-        }
-        
-                /* ── DRAPEAU INLINE DANS LE TITRE ────────────────────────────── */
-        .header-flag-inline {
-            width: 22px;
-            height: auto;
-            border-radius: 2px;
-            vertical-align: middle;
-            margin-left: 6px;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.15);
-            display: inline-block;
-        }
-
-        /* ── INDICATEUR DE FRAPPE ────────────────────────────────────── */
-        .typing-indicator {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          padding: 8px 14px;
-          margin: 6px 0;
-        }
-        .typing-dots {
-          display: flex;
-          align-items: center;
-          gap: 4px;
-          background-color: #ffffff;
-          border-radius: 16px 16px 16px 4px;
-          padding: 10px 14px;
-          box-shadow: 0 1px 4px rgba(0,0,0,0.07);
-          border-left: 3px solid #1a5276;
-        }
-        .dot {
-          width: 7px;
-          height: 7px;
-          background-color: #1a5276;
-          border-radius: 50%;
-          animation: bounce 1.2s infinite ease-in-out;
-        }
-        .dot:nth-child(1) { animation-delay: 0s; }
-        .dot:nth-child(2) { animation-delay: 0.2s; }
-        .dot:nth-child(3) { animation-delay: 0.4s; }
-
-        @keyframes bounce {
-          0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
-          30%            { transform: translateY(-6px); opacity: 1; }
-        }
-
-        *, *::before, *::after { box-sizing: border-box; }
-
-        html, body {
-          height: 100%;
-          margin: 0;
-          padding: 0;
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-          font-size: 15px;
-          color: #2c3e50;
-          background-color: #f4f6f8;
-        }
-
-        .app-root {
-          display: flex;
-          flex-direction: column;
-          height: 100dvh;
-          overflow: hidden;
-          padding: 0 !important;
-          margin: 0 !important;
-        }
-
-        /* ── HEADER ──────────────────────────────────────────────────── */
-        .app-header {
-          flex-shrink: 0;
-          background-color: #ffffff;
-          border-bottom: 2px solid #1a5276;
-          padding: 10px 24px;
-          z-index: 100;
-          display: flex;
-          align-items: center;
-          gap: 12px;
-        }
-        .sidebar-toggle-btn {
-          flex-shrink: 0;
-          background: none;
-          border: 1px solid #1a5276;
-          border-radius: 6px;
-          padding: 5px 9px;
-          cursor: pointer;
-          color: #1a5276;
-          font-size: 16px;
-          line-height: 1;
-          transition: background-color 0.15s;
-        }
-        .sidebar-toggle-btn:hover { background-color: #eaf0f6; }
-
-        .header-inner {
-          flex: 1;
-          text-align: center;
-        }
-        .header-title {
-          font-size: 18px;
-          font-weight: 700;
-          color: #1a5276;
-          margin: 0;
-          line-height: 1.3;
-          letter-spacing: 0.3px;
-        }
-        .header-country {
-          font-weight: 400;
-          color: #2e6da4;
-        }
-        .header-subtitle {
-          font-size: 12px;
-          color: #7f8c8d;
-          font-style: italic;
-          margin: 2px 0 0 0;
-        }
-
-        /* ── CORPS PRINCIPAL ─────────────────────────────────────────── */
-        .main-body {
-          display: flex;
-          flex-direction: row;
-          flex: 1 1 0;
-          min-height: 0;
-          overflow: hidden;
-        }
-
-        /* ── SIDEBAR ─────────────────────────────────────────────────── */
-        .sidebar {
-          flex-shrink: 0;
-          width: 280px;
-          background-color: #ffffff;
-          border-right: 1px solid #dde1e7;
-          display: flex;
-          flex-direction: column;
-          overflow-y: auto;
-          padding: 16px 14px;
-          gap: 16px;
-          transition: width 0.25s ease, padding 0.25s ease, opacity 0.2s ease;
-        }
-        .sidebar.collapsed {
-          width: 0;
-          padding: 0;
-          opacity: 0;
-          pointer-events: none;
-          overflow: hidden;
-        }
-        .sidebar-section-title {
-          font-size: 11px;
-          font-weight: 700;
-          text-transform: uppercase;
-          letter-spacing: 0.6px;
-          color: #95a5a6;
-          margin: 0 0 6px 0;
-        }
-        .sidebar label {
-          font-size: 12px;
-          font-weight: 600;
-          color: #4a5568;
-          margin-bottom: 4px;
-          display: block;
-        }
-        .filter-hint {
-          font-size: 11px;
-          color: #95a5a6;
-          line-height: 1.4;
-          margin: 0;
-          padding: 8px 10px;
-          background-color: #f8f9fa;
-          border-radius: 6px;
-          border-left: 3px solid #1a5276;
-        }
-
-        /* ── ZONE CHAT ───────────────────────────────────────────────── */
-        .chat-column {
-          flex: 1 1 0;
-          min-width: 0;
-          display: flex;
-          flex-direction: column;
-          overflow: hidden;
-          background-color: #f4f6f8;
-        }
-        .chat-messages-wrapper {
-          flex: 1 1 0;
-          min-height: 0;
-          overflow: hidden;
-          padding: 0 12px;
-        }
-        .shiny-chat-container {
-          height: 100% !important;
-          max-height: none !important;
-          background: transparent;
-        }
-
-        /* Bulles utilisateur */
-        .shiny-chat-message.user-message,
-        .chat-message.user {
-          background-color: #d6eaf8;
-          color: #1a3a52;
-          border-radius: 16px 16px 4px 16px;
-          padding: 10px 14px;
-          margin: 6px 0 6px auto;
-          max-width: 75%;
-          box-shadow: 0 1px 3px rgba(0,0,0,0.08);
-          font-size: 14px;
-          line-height: 1.5;
-        }
-        /* Bulles assistant */
-        .shiny-chat-message.assistant-message,
-        .chat-message.assistant {
-          background-color: #ffffff;
-          color: #2c3e50;
-          border-radius: 16px 16px 16px 4px;
-          padding: 10px 14px;
-          margin: 6px auto 6px 0;
-          max-width: 80%;
-          box-shadow: 0 1px 4px rgba(0,0,0,0.07);
-          font-size: 14px;
-          line-height: 1.6;
-          border-left: 3px solid #1a5276;
-        }
-
-        /* Input chat */
-        .shiny-chat-input-container,
-        .chat-input-container {
-          flex-shrink: 0;
-          background-color: #ffffff;
-          border-top: 1px solid #dde1e7;
-          padding: 10px 16px;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
-        .shiny-chat-input-container textarea,
-        .chat-input-container textarea {
-          border: 1px solid #b2bec3;
-          border-radius: 8px;
-          padding: 8px 12px;
-          font-size: 14px;
-          resize: none;
-          flex: 1;
-          background: #f9fbfc;
-          transition: border-color 0.2s;
-        }
-        .shiny-chat-input-container textarea:focus,
-        .chat-input-container textarea:focus {
-          outline: none;
-          border-color: #1a5276;
-          background: #ffffff;
-        }
-        .shiny-chat-input-container button,
-        .chat-input-container button {
-          background-color: #1a5276;
-          color: #ffffff;
-          border: none;
-          border-radius: 8px;
-          padding: 8px 16px;
-          font-size: 14px;
-          cursor: pointer;
-          flex-shrink: 0;
-          transition: background-color 0.2s; 
-        }
-        .shiny-chat-input-container button:hover,
-        .chat-input-container button:hover { background-color: #154360; }
-
-
-        /* ── BARRE DE NOTATION ───────────────────────────────────────── */
-        .rating-bar {
-          flex-shrink: 0;
-          background-color: #ffffff;
-          border-top: 1px solid #dde1e7;
-          padding: 6px 20px;
-        }
-        .rating-inner {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          flex-wrap: wrap;
-        }
-        .rating-label {
-          font-size: 12px;
-          font-weight: 600;
-          color: #4a5568;
-          white-space: nowrap;
-        }
-        .rating-inner .shiny-input-container { margin: 0; }
-        .rating-inner .shiny-options-group { display: flex; gap: 6px; flex-wrap: wrap; }
-        .rating-inner .radio-inline { margin: 0; font-size: 13px; }
-        
-        .sidebar-close-btn { display: none; }
-        .sidebar-overlay   { display: none; }
-        
-        .sidebar-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 6px;
-        }
-
-        * ── RESPONSIVE ──────────────────────────────────────────────── */
-        @media (max-width: 768px) {
-          .app-header {
-            padding: 10px 12px;
-            gap: 8px;
-          }
-          .header-inner {
-            min-width: 0;           /* ← autorise le rétrécissement */
-            overflow: hidden;
-          }
-          .header-title {
-            font-size: 13px;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-          }
-          .header-country { display: none; }
-          .header-subtitle { display: none; }
-
-          .sidebar {
-            position: absolute;
-            top: 0; left: 0;
-            height: 100%;
-            z-index: 200;
-            box-shadow: 4px 0 12px rgba(0,0,0,0.12);
-          }
-          /* Bouton fermer visible uniquement sur mobile */
-          .sidebar-close-btn {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            align-self: flex-end;
-            background: none;
-            border: 1px solid #1a5276;
-            border-radius: 6px;
-            padding: 5px 10px;
-            cursor: pointer;
-            color: #1a5276;
-            font-size: 14px;
-            margin-bottom: 10px;
-            gap: 4px;
-          }
-                  @media (max-width: 768px) {
-            .rating-bar {
-                padding: 4px 10px;
-            }
-            .rating-label {
-                font-size: 11px;
-            }
-        }
-          .sidebar-close-btn:hover { background-color: #eaf0f6; }
-          /* Overlay sombre */
-          .sidebar-overlay {
-            display: block;
-            position: fixed;
-            top: 0; left: 0; right: 0; bottom: 0;
-            background: rgba(0,0,0,0.35);
-            z-index: 150;
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.25s ease;
-          }
-          .sidebar-overlay.active {
-            opacity: 1;
-            pointer-events: auto;
-          }
-        }
-    """),
+    ui.head_content(
+        ui.tags.link(rel="stylesheet", href="app.css"),
+    ),
 
     # ── JS : toggle sidebar + handler eval_js pour indicateur de frappe ──
         ui.tags.script("""
@@ -909,9 +229,146 @@ app_ui = ui.page_fillable(
             eval(msg.code);
         });
     """),
+
+    # ── JS : génération (indicateur + Arrêter), copie, badge de mode ──
+    # Trois comportements regroupés dans un seul contrôleur, sur le modèle
+    # déjà éprouvé de mode_selector.py : observateur DÉCONNECTÉ pendant nos
+    # propres écritures DOM, travail groupé dans un requestAnimationFrame,
+    # et écriture uniquement si la valeur change réellement.
+        ui.tags.script("""
+    (() => {
+        window.gcCurrentMode = "Assistant";
+
+        const indicateur = () => document.getElementById('typing-indicator');
+        const barreMode  = () => document.getElementById('gc-mode-bar');
+
+        // ── Bouton « Arrêter » ───────────────────────────────────────
+        // Créé une seule fois, logé dans la barre de mode déjà présente
+        // au-dessus de la zone de saisie : aucun élément permanent
+        // supplémentaire, il n'apparaît que pendant la génération.
+        const construireStop = () => {
+            let bouton = document.getElementById('gc-stop-btn');
+            if (bouton) return bouton;
+            const barre = barreMode();
+            if (!barre) return null;
+            bouton = document.createElement('button');
+            bouton.id = 'gc-stop-btn';
+            bouton.type = 'button';
+            bouton.className = 'gc-stop-btn';
+            bouton.hidden = true;
+            bouton.title = "Arrêter la génération en cours";
+            bouton.innerHTML = '<span aria-hidden="true">◼</span> Arrêter';
+            bouton.addEventListener('click', (event) => {
+                event.stopPropagation();
+                bouton.disabled = true;
+                if (window.Shiny && Shiny.setInputValue) {
+                    Shiny.setInputValue('gc_stop_generation', Date.now(),
+                                        {priority: 'event'});
+                }
+            });
+            barre.appendChild(bouton);
+            return bouton;
+        };
+
+        window.gcSetGenerating = (actif) => {
+            const ind = indicateur();
+            if (ind) ind.style.display = actif ? 'flex' : 'none';
+            const bouton = construireStop();
+            if (bouton) {
+                bouton.hidden = !actif;
+                if (actif) bouton.disabled = false;
+            }
+        };
+
+        // ── Copie d'une réponse ──────────────────────────────────────
+        const copier = async (bouton, message) => {
+            const corps = message.querySelector('.message-content, .shiny-chat-message-content')
+                          || message;
+            const texte = (corps.innerText || '').trim();
+            try {
+                if (navigator.clipboard && window.isSecureContext) {
+                    await navigator.clipboard.writeText(texte);
+                } else {
+                    // Repli pour les contextes non sécurisés (http://).
+                    const zone = document.createElement('textarea');
+                    zone.value = texte;
+                    zone.style.position = 'fixed';
+                    zone.style.opacity = '0';
+                    document.body.appendChild(zone);
+                    zone.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(zone);
+                }
+                bouton.classList.add('copie');
+                bouton.textContent = '✓ Copié';
+                setTimeout(() => {
+                    bouton.classList.remove('copie');
+                    bouton.textContent = 'Copier';
+                }, 1600);
+            } catch (e) {
+                bouton.textContent = 'Échec';
+                setTimeout(() => { bouton.textContent = 'Copier'; }, 1600);
+            }
+        };
+
+        const equiperMessages = () => {
+            document.querySelectorAll('#chat .shiny-chat-message').forEach(message => {
+                if (message.dataset.gcEquipe === 'true') return;
+                // On n'équipe pas le message d'accueil ni un flux en cours.
+                if (message.querySelector('.shiny-chat-message-stream')) return;
+                message.dataset.gcEquipe = 'true';
+
+                const barre = document.createElement('div');
+                barre.className = 'gc-msg-actions';
+
+                const badge = document.createElement('span');
+                badge.className = 'gc-msg-mode';
+                badge.textContent = window.gcCurrentMode;
+                barre.appendChild(badge);
+
+                const bouton = document.createElement('button');
+                bouton.type = 'button';
+                bouton.className = 'gc-copy-btn';
+                bouton.textContent = 'Copier';
+                bouton.addEventListener('click', (event) => {
+                    event.stopPropagation();
+                    copier(bouton, message);
+                });
+                barre.appendChild(bouton);
+
+                message.appendChild(barre);
+            });
+        };
+
+        let observateur = null;
+        let planifie = false;
+
+        const rafraichir = () => {
+            if (observateur) observateur.disconnect();
+            try { construireStop(); equiperMessages(); }
+            finally {
+                if (observateur) {
+                    observateur.observe(document.body, {childList: true, subtree: true});
+                }
+            }
+        };
+
+        const planifier = () => {
+            if (planifie) return;
+            planifie = true;
+            requestAnimationFrame(() => { planifie = false; rafraichir(); });
+        };
+
+        observateur = new MutationObserver(planifier);
+        rafraichir();
+    })();
+    """),
     ui.head_content(
-        ui.tags.link(rel="icon", type="image/png", href="logo_Guichet.png"),
-        ui.tags.link(rel="apple-touch-icon", href="logo_Guichet.png"),
+        # favicon.png (41 Ko, 180×180) est dérivé de logo_Guichet.png, qui
+        # pesait 1,74 Mo et était téléchargé à chaque chargement de page —
+        # deux fois, comme icône et comme apple-touch-icon.
+        ui.tags.link(rel="icon", type="image/png", href="favicon.png"),
+        ui.tags.link(rel="apple-touch-icon", href="favicon.png"),
         ui.tags.meta(
             name="apple-mobile-web-app-title",
             content="Le Guichet de l'Entrepreneur"
@@ -1090,10 +547,27 @@ ui.div(
                     "chat",
                     width="100%",
                     height="100%",
-                    footer=voice_dictation_ui(target_input_id="chat_user_input"),
+                    footer=ui.TagList(
+                        mode_selector_ui(),
+                        voice_dictation_ui(target_input_id="chat_user_input"),
+                    ),
                 ),
                 class_="chat-messages-wrapper"
             ),
+
+            # ── Barre d'outils du chat ───────────────────────────────
+            # Emplacement STABLE du sélecteur de mode et du bouton
+            # « Arrêter », rempli par JavaScript.
+            #
+            # Pourquoi ici et non au-dessus de la zone de saisie : dans
+            # shinychat, `.shiny-chat-input` est `position: sticky` À
+            # L'INTÉRIEUR de la zone de messages, elle-même en
+            # `overflow: clip`. Un élément inséré juste avant cet input
+            # appartient donc au flux scrollable : il n'apparaît qu'en bas
+            # du défilement et se fait rogner pendant la génération.
+            # Cette rangée est en dehors de la zone scrollable et reste
+            # visible en permanence.
+            ui.div(id="gc-toolbar", class_="gc-toolbar"),
 
             # Barre de notation
             ui.div(
@@ -1123,18 +597,14 @@ ui.div(
 
 # Serveur
 def server(input: Inputs, output: Outputs, session: Session):
-    chat_model = ChatAnthropic(
-        model="claude-opus-5",
-        system_prompt=SYSTEM,
-        api_key=api_key,
-        max_tokens=4096,         
-        reasoning= "low"
-    )
+    # Un seul client de chat : le prompt système est permuté selon le mode
+    # actif, ce qui préserve l'intégralité des tours de conversation.
+    chat_model = create_chat_model()
+
+    # Mode utilisé lors du dernier échange (détection des basculements).
+    dernier_mode = reactive.Value(DEFAULT_MODE)
     
-    chat = ui.Chat(
-        id="chat",
-        messages=["Bonjour et bienvenue ! Vous voulez créer votre entreprise, comprendre vos obligations fiscales ou connaître vos droits en tant qu'employeur au Burkina Faso ? Choisissez une thématique et posez votre question. Je suis prêt !"]
-    )
+    chat = ui.Chat(id="chat", messages=[MESSAGE_ACCUEIL])
     init_voice_dictation(
         input,
         output,
@@ -1143,19 +613,77 @@ def server(input: Inputs, output: Outputs, session: Session):
         chat=chat,
     )
 
-    derniere_ligne = reactive.Value(None)
+    # Ces deux états sont écrits depuis des threads de fond (journalisation
+    # Google Sheets, résumé d'historique) et ne pilotent aucun rendu : un
+    # conteneur verrouillé est plus sûr qu'un reactive.Value, dont l'écriture
+    # hors du contexte de session n'est pas garantie par Shiny.
+    derniere_ligne = _Boite(None)
 
-    # ── Mise à jour questions suggérées ──────────────────────────
+    # Historique conversationnel destiné au PIPELINE RAG.
+    # Chaque entrée : {"question": ..., "resume": ...}. Le résumé est produit
+    # UNE SEULE FOIS, juste après la réponse concernée, puis réutilisé tel
+    # quel aux tours suivants — au lieu de re-résumer les 3 derniers échanges
+    # à chaque question.
+    historique_rag = _Boite([])
+
+    # Contrôleur d'interruption du flux (bouton « Arrêter »).
+    # Réutilisable d'un flux à l'autre via .reset().
+    stream_controller = StreamController()
+
+    # Horodatage des questions posées, pour la limite de débit par session.
+    horodatages_questions: list = []
+
+    def _limite_debit_atteinte() -> bool:
+        """Fenêtre glissante d'une heure, propre à cette session Shiny."""
+        maintenant = time.monotonic()
+        fenetre = config.RATE_LIMIT_WINDOW_SECONDS
+        horodatages_questions[:] = [
+            t for t in horodatages_questions if maintenant - t < fenetre
+        ]
+        if len(horodatages_questions) >= config.RATE_LIMIT_MAX_QUESTIONS:
+            return True
+        horodatages_questions.append(maintenant)
+        return False
+
+    async def _basculer_generation(actif: bool, mode_label: str = None):
+        """Affiche/masque l'indicateur de frappe et le bouton « Arrêter ».
+
+        Transmet aussi le mode courant au client, qui l'appose comme repère
+        discret sur la réponse à venir.
+        """
+        etat = "true" if actif else "false"
+        code = ""
+        if mode_label:
+            code += f"window.gcCurrentMode = {json.dumps(mode_label)};"
+        code += f"window.gcSetGenerating && gcSetGenerating({etat});"
+        await session.send_custom_message("eval_js", {"code": code})
+
+    def _mode_actif() -> str:
+        """Source de vérité unique du mode conversationnel."""
+        return normaliser_mode(input[MODE_INPUT_ID]() if MODE_INPUT_ID in input else None)
+
+    # ── Mise à jour questions suggérées (thématiques + mode) ─────
     @reactive.effect
-    @reactive.event(input.thematiques)
+    @reactive.event(input.thematiques, input[MODE_INPUT_ID])
     def update_questions():
         themes = list(input.thematiques()) if input.thematiques() else []
-        nouvelles_questions = get_questions_suggerees(themes)
+        nouvelles_questions = get_questions_suggerees(themes, mode=_mode_actif())
         ui.update_selectize(
             id="question_suggeree",
             choices=[""] + nouvelles_questions,
             selected="",
             session=session
+        )
+
+    # ── Notification discrète lors d'un changement de mode ───────
+    @reactive.effect
+    @reactive.event(input[f"{MODE_INPUT_ID}_changed"])
+    def _notifier_changement_mode():
+        mode = _mode_actif()
+        ui.notification_show(
+            f"Mode {MODE_LABELS[mode]} activé",
+            type="message",
+            duration=3,
         )
 
     # ── Pré-remplissage champ chat via question suggérée ─────────
@@ -1179,54 +707,185 @@ def server(input: Inputs, output: Outputs, session: Session):
         )
             
 
+    # ── Interruption de la génération ─────────────────────────────
+    @reactive.effect
+    @reactive.event(input.gc_stop_generation)
+    def _arreter_generation():
+        """Interruption COOPÉRATIVE et réelle du flux en cours.
+
+        ``StreamController.cancel()`` arrête chatlas après le fragment
+        courant ; la réponse partielle est conservée dans l'historique du
+        modèle. Il ne s'agit donc pas d'un faux bouton qui se contenterait
+        de masquer un flux qui continue en arrière-plan.
+        """
+        stream_controller.cancel()
+
     # ── Handler principal du chat ──────────────────
     @chat.on_user_submit
     async def handle(user_input: str):
         if not user_input or not user_input.strip():
             return
 
+        # ── Garde-fous d'entrée ──────────────────────────────────
+        user_input = user_input.strip()
+        if len(user_input) > config.MAX_QUESTION_LENGTH:
+            ui.notification_show(
+                f"Votre question dépasse {config.MAX_QUESTION_LENGTH} caractères. "
+                "Merci de la reformuler plus brièvement.",
+                type="warning",
+                duration=6,
+            )
+            return
+
+        if _limite_debit_atteinte():
+            ui.notification_show(
+                f"Vous avez atteint la limite de {config.RATE_LIMIT_MAX_QUESTIONS} "
+                "questions par heure. Merci de réessayer un peu plus tard.",
+                type="warning",
+                duration=8,
+            )
+            return
+
         themes = list(input.thematiques()) if input.thematiques() else []
         themes_log = ", ".join(themes) if themes else "global"
-        prompt = build_prompt(user_input, themes)
-        collected_chunks = []
 
-        # 1. Afficher l'indicateur de frappe dès la soumission
-        await session.send_custom_message(
-            "eval_js",
-            {"code": "document.getElementById('typing-indicator').style.display='flex';"}
-        )
+        # ── Routage du mode ──────────────────────────────────────
+        mode = _mode_actif()
+        mode_precedent = dernier_mode.get()
+        # L'historique est porté par chatlas (tours de conversation) ; le
+        # prompt système est simplement permuté, sans réinitialisation.
+        conversation_commencee = len(chat_model.get_turns()) > 0
+        apply_mode(chat_model, mode)
+        dernier_mode.set(mode)
+        mode_log = MODE_LABELS[mode]
 
-        async def async_stream():
-            for chunk in chat_model.stream(prompt):
-                collected_chunks.append(chunk)
-                words = chunk.split(" ")
-                for i, word in enumerate(words):
-                    yield ((" " + word) if i > 0 else word)
-                    await asyncio.sleep(0.02)
+        stream_controller.reset()
+        await _basculer_generation(True, mode_label=mode_log)
 
-            full_response = "".join(collected_chunks)
-            save_to_sheets(themes_log, user_input, full_response)
+        flux_lance = False
+        try:
+            # ── Pipeline RAG ─────────────────────────────────────
+            # Exécuté dans un thread : embedding Voyage, requête Neon et
+            # reranking sont des appels réseau SYNCHRONES. Les laisser dans
+            # la coroutine figeait la boucle d'événements — donc TOUS les
+            # utilisateurs connectés — pendant 1 à 3 secondes par question.
+            try:
+                resultat = await asyncio.to_thread(
+                    preparer_requete,
+                    user_input,
+                    themes,
+                    historique_rag.get(),
+                    mode=mode,
+                    mode_precedent=mode_precedent,
+                    conversation_commencee=conversation_commencee,
+                )
+            except Exception:
+                logger.exception("Échec du pipeline RAG")
+                await chat.append_message(
+                    "Une erreur temporaire est survenue lors de la recherche "
+                    "documentaire. Veuillez réessayer dans quelques instants."
+                )
+                return
 
-            def _save_store():
+            # ── Aucun passage suffisamment pertinent ─────────────
+            # On ne sollicite pas le modèle : cela supprime tout risque de
+            # réponse juridique fabriquée et économise un appel.
+            if resultat.aucun_resultat:
+                await chat.append_message(config.MESSAGE_AUCUN_RESULTAT)
+                save_to_sheets(
+                    themes_log,
+                    user_input,
+                    config.MESSAGE_AUCUN_RESULTAT,
+                    mode=mode_log,
+                    on_row=derniere_ligne.set,
+                )
+                return
+
+            collected_chunks = []
+
+            # ATTENTION — ``append_message_stream`` exécute le générateur
+            # ci-dessous en TÂCHE DE FOND (reactive.extended_task) et rend la
+            # main immédiatement. Tout ce qui doit se produire APRÈS la
+            # réponse complète (journalisation, historique, arrêt de
+            # l'indicateur) doit donc vivre DANS le générateur : du code placé
+            # après l'appel s'exécuterait alors que rien n'a encore été
+            # généré.
+            async def async_stream():
                 try:
-                    sheet = _get_sheet()
-                    timestamp = dt.now().strftime("%Y-%m-%d %H:%M:%S")
-                    sheet.append_row([timestamp, themes_log, user_input, full_response, ""])
-                    nb_lignes = len(sheet.get_all_values())
-                    derniere_ligne.set(nb_lignes)
-                    print(f"[Sheets] ✅ Loggé : {nb_lignes}")
-                except Exception as e:
-                    print(f"[Sheets] ❌ Erreur : {type(e).__name__} — {e}")
+                    async for chunk in await chat_model.stream_async(
+                        resultat.prompt, controller=stream_controller
+                    ):
+                        collected_chunks.append(chunk)
+                        # Effet de frappe : restitution mot à mot.
+                        mots = chunk.split(" ")
+                        for i, mot in enumerate(mots):
+                            yield ((" " + mot) if i > 0 else mot)
+                            await asyncio.sleep(config.STREAM_WORD_DELAY)
 
-            threading.Thread(target=_save_store, daemon=True).start()
+                    # ── Bloc « Sources » construit côté Python ───
+                    # Établi à partir des passages RÉELLEMENT transmis au
+                    # modèle : il ne peut être ni oublié ni inventé par la
+                    # génération. Émis dans le même message pour que la
+                    # copie et les exports l'embarquent.
+                    bloc_sources = _formater_sources(resultat.sources)
+                    if bloc_sources and collected_chunks:
+                        yield "\n\n---\n\n" + bloc_sources
 
-        await chat.append_message_stream(async_stream())
+                except Exception:
+                    logger.exception("Échec de la génération")
+                    yield (
+                        "\n\n_Une erreur temporaire est survenue lors du "
+                        "traitement de votre demande. Veuillez réessayer._"
+                    )
 
-        # 2. Masquer l'indicateur une fois le stream terminé
-        await session.send_custom_message(
-            "eval_js",
-            {"code": "document.getElementById('typing-indicator').style.display='none';"}
-        )
+                finally:
+                    # Arrêt de l'indicateur et du bouton « Arrêter », quoi
+                    # qu'il arrive : fin normale, erreur ou interruption.
+                    await _basculer_generation(False)
+
+                    full_response = "".join(collected_chunks)
+                    if full_response.strip():
+                        # Journalisation : UNE SEULE écriture.
+                        # (auparavant save_to_sheets() ET _save_store()
+                        # écrivaient chacun une ligne.)
+                        save_to_sheets(
+                            themes_log,
+                            user_input,
+                            full_response,
+                            mode=mode_log,
+                            on_row=derniere_ligne.set,
+                        )
+                        _memoriser_echange(user_input, full_response)
+
+            flux_lance = True
+            await chat.append_message_stream(async_stream())
+
+        finally:
+            # Si aucun flux n'a démarré (erreur RAG, repli sans résultat),
+            # personne ne masquera l'indicateur : on s'en charge ici.
+            if not flux_lance:
+                await _basculer_generation(False)
+
+    def _memoriser_echange(question: str, reponse: str):
+        """Ajoute l'échange à l'historique RAG, résumé une seule fois.
+
+        Le résumé (modèle rapide) est calculé en tâche de fond juste après
+        la réponse, puis réutilisé tel quel aux tours suivants : un appel
+        par réponse au lieu d'un appel par échange à chaque question.
+        """
+
+        def _travail():
+            try:
+                resume = resumer_reponse(reponse, question)
+            except Exception:
+                logger.exception("Échec du résumé d'historique")
+                resume = reponse[:400]
+
+            courant = list(historique_rag.get())
+            courant.append({"question": question, "resume": resume})
+            historique_rag.set(courant[-config.HISTORY_MAX_EXCHANGES :])
+
+        threading.Thread(target=_travail, daemon=True).start()
 
     # ── Note de satisfaction ──────────────────────────────────────
     @reactive.effect
@@ -1261,8 +920,6 @@ def server(input: Inputs, output: Outputs, session: Session):
         # =========================================================================
     # FORMULAIRES DE LA MODAL « À PROPOS »
     # =========================================================================
-
-    from pathlib import Path
 
     # ── CHEMIN RELATIF : s'adapte à Windows, Linux, local et serveur ──
     UPLOAD_DIR = Path(__file__).parent / "uploads"
@@ -1399,8 +1056,7 @@ def server(input: Inputs, output: Outputs, session: Session):
             )
     
       
-     ## ── LOGO HAKILI LAB ─────────────────────────────────────────────   
-    from pathlib import Path
+     ## ── LOGO HAKILI LAB ─────────────────────────────────────────────
     @render.image
     def logo_hakili():
         img_path = Path(__file__).parent / "www" / "logo_hakili.png"
@@ -1410,28 +1066,56 @@ def server(input: Inputs, output: Outputs, session: Session):
             "width": "100px",
         }     
 
-    #  EXPORT WORD 
+    #  EXPORT WORD
+    # La génération (parsing Markdown, tableaux, mise en page) prend
+    # plusieurs secondes sur une longue conversation : elle est déportée
+    # dans un thread pour ne pas figer la boucle d'événements, et une
+    # notification discrète évite les clics répétés.
     @render.download(filename=f"HakiliLab_Conversation_{datetime.now():%Y-%m-%d}.docx")
     async def export_word():
-        yield generer_word(chat.messages())
-
+        ui.notification_show(
+            "Génération du document Word en cours…", type="message", duration=3
+        )
+        yield await asyncio.to_thread(generer_word, chat.messages())
 
     #  EXPORT PDF
     @render.download(filename=f"HakiliLab_Conversation_{datetime.now():%Y-%m-%d}.pdf")
     async def export_pdf():
-        yield generer_pdf(chat.messages())
-        
+        ui.notification_show(
+            "Génération du PDF en cours…", type="message", duration=3
+        )
+        yield await asyncio.to_thread(generer_pdf, chat.messages())
+
+    # ── Nouveau chat ─────────────────────────────────────────────────
     @reactive.effect
     @reactive.event(input.new_chat)
-    def reset_chat():
-        ui.insert_ui(
-            ui.tags.script(
-             "window.location.reload();"
-            ),
-            selector="body"
-        )
-    #  Gestionnaire de suggestions   
-    
-        
-from pathlib import Path
+    async def reset_chat():
+        """Réinitialise la conversation SANS recharger la page.
+
+        AVANT : ``window.location.reload()`` retéléchargeait toute
+        l'application (CSS, JS, images, vidéo du « À propos »).
+
+        MAINTENANT : on vide l'affichage, les tours du modèle, l'historique
+        RAG et les filtres. L'état Shiny (dictée, sélecteur de mode,
+        abonnements) est préservé — rien n'est détruit ni recréé.
+        """
+        stream_controller.cancel()
+
+        await chat.clear_messages()
+        chat_model.set_turns([])
+
+        historique_rag.set([])
+        derniere_ligne.set(None)
+        dernier_mode.set(_mode_actif())
+
+        ui.update_selectize("thematiques", selected=[], session=session)
+        ui.update_selectize("question_suggeree", selected="", session=session)
+        ui.update_radio_buttons("note_satisfaction", selected=None, session=session)
+
+        await chat.append_message(MESSAGE_ACCUEIL)
+        await _basculer_generation(False)
+
+    #  Gestionnaire de suggestions
+
+
 app = App(app_ui, server, static_assets={"": str(Path(__file__).parent / "www")})

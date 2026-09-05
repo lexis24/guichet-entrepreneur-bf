@@ -23,7 +23,9 @@ Chatbot intelligent basé sur une architecture **RAG (Retrieval-Augmented Genera
     - [1. Créer le fichier `.env`](#1-créer-le-fichier-env)
     - [2. Préparer la base Neon](#2-préparer-la-base-neon)
     - [3. Configurer Google Sheets](#3-configurer-google-sheets)
-    - [Dictée vocale](#dictée-vocale)
+    - [4. Dictée vocale](#4-dictée-vocale)
+    - [5. Paramètres de l'application (`config.py`)](#5-paramètres-de-lapplication-configpy)
+    - [6. Variables d'environnement optionnelles](#6-variables-denvironnement-optionnelles)
   - [Indexation des documents](#indexation-des-documents)
     - [Organisation des documents](#organisation-des-documents)
     - [Lancer l'indexation](#lancer-lindexation)
@@ -32,8 +34,13 @@ Chatbot intelligent basé sur une architecture **RAG (Retrieval-Augmented Genera
   - [Déploiement](#déploiement)
     - [Option 1 — Hugging Face Spaces (montage double Space)](#option-1--hugging-face-spaces-montage-double-space)
     - [Option 2 — VPS (Hetzner)](#option-2--vps-hetzner)
+  - [Tests](#tests)
+  - [Recherche hybride (optionnelle, non activée)](#recherche-hybride-optionnelle-non-activée)
   - [Évaluation](#évaluation)
-  - [Améliorations prévues](#améliorations-prévues)
+  - [Feuille de route](#feuille-de-route)
+    - [Fait](#fait)
+    - [En attente d'une décision](#en-attente-dune-décision)
+    - [À faire](#à-faire)
   - [Licence](#licence)
   - [Contribution](#contribution)
 
@@ -44,63 +51,111 @@ Chatbot intelligent basé sur une architecture **RAG (Retrieval-Augmented Genera
 | Fonctionnalité | Description |
 |---|---|
 | **Chat intelligent** | Réponses structurées et sourcées, générées par Claude (Anthropic) |
+| **Mode Assistant / Coach** | Assistant répond à une question ; Coach transforme un objectif en plan d'action. Le mode se choisit dans la barre sous la zone de saisie |
+| **Mémoire de conversation** | Les derniers échanges alimentent la recherche : « et combien faut-il de capital ? » est rattaché à la question précédente |
 | **Filtrage par thématique** | 9 thématiques sélectionnables (multi-sélection possible) |
-| **Questions suggérées** | Banque de questions pré-rédigées, filtrées selon la thématique choisie |
-| **Reranking** | Amélioration de la pertinence des passages via Voyage AI Rerank |
-| **Sources citées** | Chaque réponse liste les documents officiels réellement utilisés |
-| **Notation** | Échelle de satisfaction 0–5 enregistrée pour chaque réponse |
-| **Logging** | Historique complet (question, réponse, thématique, note) dans Google Sheets |
-| **Export** | Téléchargement de la conversation en PDF ou Word |
-| **Responsive** | Interface adaptée mobile avec sidebar rétractable |
+| **Questions suggérées** | Banque de questions et d'objectifs pré-rédigés, filtrés par thématique et par mode |
+| **Reranking** | Voyage AI Rerank, avec un **seuil de pertinence** : sous ce seuil, l'application répond qu'elle ne dispose pas de l'information plutôt que d'improviser |
+| **Diversité des sources** | Maximum 3 passages par document : un texte volumineux ne peut plus monopoliser le contexte |
+| **Sources vérifiées** | Le bloc « Sources consultées » est construit **côté Python** à partir des passages réellement transmis au modèle : il ne peut être ni oublié ni inventé. L'année du document y figure quand elle est connue |
+| **Interruption** | Bouton « Arrêter » pendant la génération ; la réponse partielle est conservée |
+| **Copie** | Bouton discret sous chaque réponse |
+| **Notation** | Échelle de satisfaction 0–5, rattachée à la ligne exacte de la dernière réponse |
+| **Logging** | Une ligne par échange dans Google Sheets : date, thématiques, question, réponse, note, mode |
+| **Export** | Téléchargement de la conversation en PDF ou Word (titres, listes, tableaux, citations) |
 | **Dictée vocale** | Transcription en français dans la zone de composition grâce à Groq Whisper |
+| **Responsive** | Interface adaptée mobile avec sidebar rétractable |
+| **Anti-abus** | Longueur de question plafonnée et limite de débit par session |
 
 ---
 
 ## Architecture
 
 ```
-                    ┌─────────────────────┐
+                    ┌──────────────────────┐
    Utilisateur ──▶  │   Interface Shiny    │
                     │   (Python)           │
-                    └─────────┬───────────┘
-                              │ question
+                    └─────────┬────────────┘
+                              │ question (+ historique récent)
                               ▼
-                    ┌─────────────────────┐
+                    ┌──────────────────────┐
                     │  Voyage AI           │  1️⃣ Embedding de la question
                     │  (voyage-3)          │
-                    └─────────┬───────────┘
+                    └─────────┬────────────┘
                               │ vecteur (1024 dim)
                               ▼
-                    ┌─────────────────────┐
+                    ┌──────────────────────┐
                     │  Neon PostgreSQL     │  2️⃣ Recherche vectorielle
-                    │  + pgvector (HNSW)   │     top 30 passages
-                    └─────────┬───────────┘
+                    │  + pgvector (HNSW)   │     top 30 (Assistant) / 40 (Coach)
+                    └─────────┬────────────┘
                               │ candidats
                               ▼
-                    ┌─────────────────────┐
+                    ┌──────────────────────┐
                     │  Voyage AI Rerank    │  3️⃣ Reranking
-                    │  (rerank-2)          │     top 5 passages
-                    └─────────┬───────────┘
-                              │ contexte final
+                    │  (rerank-2)          │     top 5 (Assistant) / 8 (Coach)
+                    └─────────┬────────────┘
+                              │ passages classés
                               ▼
-                    ┌─────────────────────┐
-                    │  Claude (Anthropic)  │  4️⃣ Génération de la réponse
-                    │  claude-sonnet       │     structurée + sources
-                    └─────────┬───────────┘
+                    ┌──────────────────────┐
+                    │  Filtres qualité     │  4️⃣ Seuil de pertinence (0.50)
+                    │  (Python)            │     + max 3 passages par document
+                    └─────────┬────────────┘
                               │
-                              ▼
-                    ┌─────────────────────┐
-                    │  Google Sheets       │  5️⃣ Logging (async)
-                    └─────────────────────┘
+                   ┌──────────┴───────────┐
+            aucun  │                      │  au moins un passage
+          passage  ▼                      ▼
+    ┌──────────────────────┐   ┌──────────────────────┐
+    │ Message de repli     │   │  Claude (Anthropic)  │  5️⃣ Génération
+    │ AUCUN appel au       │   │  claude-opus-5       │     structurée
+    │ modèle               │   └─────────┬────────────┘
+    └──────────┬───────────┘             │
+               │                         ▼
+               │               ┌──────────────────────┐
+               │               │  Bloc « Sources »    │  6️⃣ Construit en Python
+               │               │  (Python)            │     à partir des passages
+               │               └─────────┬────────────┘     réellement utilisés
+               └─────────────┬───────────┘
+                             ▼
+                   ┌──────────────────────┐
+                   │  Google Sheets       │  7️⃣ Logging (asynchrone,
+                   └──────────────────────┘     une ligne par échange)
 ```
 
 ### Pipeline RAG en détail
 
-1. **Embedding** — La question de l'utilisateur est convertie en vecteur numérique par `voyage-3` (dimension 1024).
-2. **Recherche vectorielle** — pgvector compare ce vecteur aux ~9 000 chunks indexés (similarité cosinus, index HNSW) et retourne les 30 passages les plus proches, filtrés par thématique si demandé.
-3. **Reranking** — `rerank-2` réévalue la pertinence réelle de chaque passage vis-à-vis de la question et ne conserve que les 5 meilleurs.
-4. **Génération** — Claude reçoit les 5 passages en contexte et génère une réponse structurée, sourcée et pédagogique, avec des règles strictes de *grounding* (aucune invention).
-5. **Logging** — La conversation est enregistrée de façon asynchrone dans Google Sheets pour le suivi et l'évaluation.
+1. **Enrichissement de la question** — Sur une question de suivi courte
+   (« et combien faut-il de capital ? »), la question précédente est ajoutée
+   au texte de recherche pour réancrer le vecteur. Purement lexical : aucun
+   appel supplémentaire au modèle.
+2. **Embedding** — La question est convertie en vecteur par `voyage-3`
+   (dimension 1024).
+3. **Recherche vectorielle** — pgvector compare ce vecteur aux ~9 300 chunks
+   indexés (similarité cosinus, index HNSW) et retourne les 30 passages les
+   plus proches — 40 en mode Coach — filtrés par thématique si demandé.
+   Les connexions proviennent d'un pool thread-safe.
+4. **Reranking** — `rerank-2` réévalue la pertinence réelle de chaque passage
+   et conserve les 5 meilleurs — 8 en mode Coach.
+5. **Filtres qualité** *(côté Python)* — Deux règles s'appliquent au contexte
+   final :
+   - **seuil de pertinence** : tout passage sous `RERANK_THRESHOLD` est
+     écarté ;
+   - **plafond par document** : au plus `MAX_CHUNKS_PER_SOURCE` passages issus
+     d'un même fichier, en conservant toujours les mieux classés. Cela sert
+     aussi de déduplication, deux chunks voisins d'un même PDF partageant la
+     même source.
+6. **Repli documentaire** — Si plus aucun passage ne franchit le seuil,
+   l'application renvoie directement `MESSAGE_AUCUN_RESULTAT` **sans appeler
+   le modèle** : ni réponse juridique fabriquée, ni appel facturé.
+7. **Génération** — Claude reçoit les passages retenus (avec l'année du
+   document quand elle est connue) et génère une réponse structurée, sourcée
+   et pédagogique, avec des règles strictes de *grounding*.
+8. **Sources** — Le bloc « Sources consultées » est assemblé en Python à
+   partir des passages effectivement transmis, puis ajouté à la réponse.
+9. **Historique** — La réponse est résumée **une seule fois** (modèle rapide,
+   en tâche de fond) et ce résumé est réutilisé aux tours suivants.
+10. **Logging** — L'échange est enregistré de façon asynchrone dans Google
+    Sheets, une seule ligne, dont le numéro sert à rattacher la note de
+    satisfaction.
 
 ---
 
@@ -130,7 +185,7 @@ Chatbot intelligent basé sur une architecture **RAG (Retrieval-Augmented Genera
 | **Base vectorielle** | [Neon](https://neon.tech) (PostgreSQL + [pgvector](https://github.com/pgvector/pgvector)) | Stockage et recherche des embeddings |
 | **Embeddings** | [Voyage AI](https://www.voyageai.com) `voyage-3` | Vectorisation des documents et questions |
 | **Reranking** | Voyage AI `rerank-2` | Affinage de la pertinence |
-| **Extraction PDF** | [PyMuPDF](https://pymupdf.readthedocs.io/) | Lecture robuste des PDFs (y compris OCRisés) |
+| **Extraction PDF** | [pypdf](https://pypdf.readthedocs.io/) | Lecture des PDFs, tolérante aux fichiers mal formés |
 | **Logging** | [gspread](https://docs.gspread.org/) + Google Sheets API | Traçabilité des conversations |
 | **Export** | [ReportLab](https://www.reportlab.com/) (PDF) · [python-docx](https://python-docx.readthedocs.io/) (Word) | Téléchargement des conversations |
 
@@ -184,26 +239,6 @@ GROQ_API_KEY=gsk_...
 
 > **Ne jamais committer le fichier `.env`** — il est déjà listé dans le `.gitignore`.
 
-### Dictée vocale
-
-Le bouton microphone est intégré dans la barre de composition du chat, à côté
-du bouton d'envoi. Cliquez dessus pour démarrer ou arrêter l'enregistrement.
-L'audio est envoyé à Groq Whisper (`whisper-large-v3`, langue `fr`) pour la
-transcription finale. Groq Whisper est l'unique moteur de transcription ; le
-texte est inséré dans le champ de saisie après l'arrêt de l'enregistrement.
-
-La dictée nécessite :
-
-- la variable `GROQ_API_KEY` dans `.env` ;
-- l'autorisation d'accès au microphone dans le navigateur ;
-- un navigateur Chromium moderne compatible avec `MediaRecorder` (Chrome ou
-  Edge recommandés).
-
-En cas d'erreur d'accès au microphone ou de transcription, un message d'erreur
-est affiché dans l'application. Le fichier [voice_dictation.py](voice_dictation.py)
-contient toute la logique backend, JavaScript et UI ; son initialisation est
-appelée depuis [app.py](app.py).
-
 ### 2. Préparer la base Neon
 
 Dans le **SQL Editor** de Neon, exécutez :
@@ -226,11 +261,86 @@ CREATE INDEX ON documents (thematique);
 ### 3. Configurer Google Sheets
 
 1. Créez un compte de service dans [Google Cloud Console](https://console.cloud.google.com)
-2. Téléchargez le fichier JSON de credentials → renommez-le `google_credentials.json`
-3. Partagez votre Google Sheet avec l'email du compte de service (droits **Éditeur**)
-4. Structure attendue du Sheet : `Timestamp | Thématique | Question | Réponse | Note`
+2. Téléchargez le fichier JSON de credentials
+3. Placez son **contenu intégral** dans la variable d'environnement
+   `GOOGLE_CREDENTIALS_JSON` (l'application ne lit aucun fichier de
+   credentials sur le disque — plus simple à déployer et moins exposé)
+4. Partagez votre Google Sheet avec l'email du compte de service (droits **Éditeur**)
+5. Structure attendue du Sheet :
+   `Date | Thématiques | Question | Réponse | Note | Mode`
+
+> Si `GOOGLE_SHEET_ID` ou `GOOGLE_CREDENTIALS_JSON` est absent, l'application
+> démarre normalement : seule la journalisation est désactivée.
 
 ---
+
+### 4. Dictée vocale
+
+Le bouton microphone est intégré dans la barre de composition du chat, à côté
+du bouton d'envoi. Cliquez dessus pour démarrer ou arrêter l'enregistrement.
+L'audio est envoyé à Groq Whisper (`whisper-large-v3`, langue `fr`) pour la
+transcription finale. Groq Whisper est l'unique moteur de transcription ; le
+texte est inséré dans le champ de saisie après l'arrêt de l'enregistrement.
+
+La dictée nécessite :
+
+- la variable `GROQ_API_KEY` dans `.env` ;
+- l'autorisation d'accès au microphone dans le navigateur ;
+- un navigateur Chromium moderne compatible avec `MediaRecorder` (Chrome ou
+  Edge recommandés).
+
+En cas d'erreur d'accès au microphone ou de transcription, un message d'erreur
+est affiché dans l'application. Le fichier [voice_dictation.py](voice_dictation.py)
+contient toute la logique backend, JavaScript et UI ; son initialisation est
+appelée depuis [app.py](app.py).
+
+### 5. Paramètres de l'application (`config.py`)
+
+Les secrets restent dans `.env` ; le comportement de l'application se règle
+dans `config.py`. Les valeurs par défaut n'ont pas été choisies au hasard :
+
+| Paramètre | Défaut | Rôle |
+|---|---|---|
+| `CHAT_MODEL` | `claude-opus-5` | Modèle de génération |
+| `RERANK_THRESHOLD` | `0.50` | Score minimal d'un passage pour être transmis au modèle |
+| `MAX_CHUNKS_PER_SOURCE` | `3` | Passages maximum issus d'un même document |
+| `HISTORY_MAX_EXCHANGES` | `3` | Échanges transmis au pipeline RAG |
+| `HISTORY_SUMMARY_THRESHOLD` | `300` | Longueur au-delà de laquelle une réponse est résumée |
+| `STREAM_WORD_DELAY` | `0.02` | Pause entre deux mots à l'affichage (effet de frappe ; `0` pour désactiver) |
+| `MAX_QUESTION_LENGTH` | `2000` | Longueur maximale d'une question |
+| `RATE_LIMIT_MAX_QUESTIONS` | `30` | Questions par session et par heure |
+| `RATE_LIMIT_WINDOW_SECONDS` | `3600` | Fenêtre de la limite de débit |
+| `DB_POOL_MIN` / `DB_POOL_MAX` | `1` / `8` | Taille du pool de connexions Neon |
+
+**Calibrage de `RERANK_THRESHOLD`.** Le seuil provient de mesures réelles sur
+`rerank-2` (échelle [0, 1]) et non d'une estimation :
+
+| Question | Score max | Score min (top 10) |
+|---|---|---|
+| Capital minimum d'une SARL | 0,848 | 0,676 |
+| Comment obtenir un IFU | 0,746 | 0,699 |
+| *Recette du tiramisu* (hors-sujet) | 0,477 | 0,239 |
+| *Coupe du monde 2018* (hors-sujet) | 0,383 | 0,320 |
+
+Les questions légitimes ne descendent pas sous 0,67 ; le hors-sujet plafonne à
+0,48. `0.50` sépare les deux populations avec une marge confortable. Lorsque
+plus aucun passage ne franchit ce seuil, l'application répond directement
+`config.MESSAGE_AUCUN_RESULTAT` **sans appeler le modèle** : ni réponse
+juridique fabriquée, ni appel facturé.
+
+Les scores réels de chaque requête sont journalisés (`[RAG] scores=…`), ce qui
+permet de réajuster le seuil sur des données de production.
+
+### 6. Variables d'environnement optionnelles
+
+| Variable | Effet si absente |
+|---|---|
+| `GROQ_API_KEY` | La dictée vocale est indisponible |
+| `GOOGLE_SHEET_ID`, `GOOGLE_CREDENTIALS_JSON` | La journalisation est désactivée |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `NOTIF_EMAIL` | Les suggestions de documents ne déclenchent pas d'e-mail |
+
+Seules `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY` et `DATABASE_URL` sont
+indispensables : leur absence produit une erreur explicite au démarrage.
 
 ## Indexation des documents
 
@@ -258,7 +368,7 @@ python index_builder_neon.py
 ```
 
 Le script :
-- Extrait le texte de chaque PDF (PyMuPDF, tolérant aux fichiers mal formés)
+- Extrait le texte de chaque PDF (pypdf, tolérant aux fichiers mal formés)
 - Découpe en chunks (800 mots, chevauchement 200)
 - Génère les embeddings par batch via Voyage AI
 - Insère dans Neon
@@ -294,15 +404,30 @@ L'application est accessible sur [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
 ```
 guichet-entrepreneur-bf/
-├── app.py                      # Application Shiny principale (UI + serveur)
-├── index_builder_neon.py       # Script d'indexation vers Neon + Voyage AI
-├── questions_suggestions.py    # Banque de questions suggérées par thématique
+├── app.py                      # Application Shiny (UI + serveur)
+├── config.py                   # Configuration centralisée (modèles, RAG, sécurité)
+├── models.py                   # Fabrique du client de chat, bascule de mode
+├── rag_pipeline.py             # Recherche, reranking, filtrage, contexte, sources
+├── mode_selector.py            # Sélecteur Assistant / Coach (UI + JS)
+├── prompts/
+│   ├── assistant.py            # Prompt système du mode Assistant
+│   └── coach.py                # Prompt système du mode Coach + transitions
+├── questions_suggestions.py    # Banque de questions et d'objectifs suggérés
 ├── voice_dictation.py          # Capture audio et transcription Groq Whisper
+├── exports.py                  # Génération PDF / Word (parseur Markdown)
+├── notifications.py            # Notifications e-mail (SMTP)
+├── about_ui.py                 # Modale « À propos » et ses formulaires
+├── index_builder_neon.py       # Script d'indexation vers Neon + Voyage AI
+├── migrations/
+│   └── 001_recherche_hybride.sql   # Migration optionnelle, NON appliquée
+├── tests/                      # Suite de tests (aucune clé d'API requise)
+├── www/
+│   ├── app.css                 # Feuille de style de l'application
+│   ├── favicon.png             # Icône (dérivée de logo_Guichet.png)
+│   └── …                       # Logos, drapeau, vidéo du tutoriel
 ├── requirements.txt            # Dépendances Python
-├── Dockerfile                  # Image Docker pour le déploiement
 ├── .env                        # Variables d'environnement (non versionné)
 ├── .gitignore
-├── google_credentials.json     # Credentials Google (non versionné)
 └── data/                       # Documents PDF sources (non versionné)
     └── <thematique>/*.pdf
 ```
@@ -337,6 +462,34 @@ Un serveur **CPX22** (2 vCPU, 4 GB RAM) suffit largement car la consommation mé
 
 ---
 
+## Tests
+
+La suite de tests ne nécessite **aucune clé d'API ni accès réseau** : Anthropic,
+Voyage AI, Neon, Google Sheets et Groq sont simulés.
+
+```bash
+pip install pytest
+python -m pytest tests/ -q
+```
+
+Couverture : recherche et reranking, seuil de pertinence, limite de 3 passages
+par source, déduplication, construction des sources, historique et résolution
+d'anaphores, modes Assistant et Coach, bascule de mode, repli sans résultat,
+pannes RAG/LLM, journalisation Google Sheets, garde-fous de sécurité,
+suggestions de questions, exports PDF/Word (y compris la mise en forme du mode
+Coach) et dictée vocale.
+
+## Recherche hybride (optionnelle, non activée)
+
+La recherche est purement vectorielle. Une recherche hybride
+(vectoriel + plein texte, fusion RRF) améliorerait le rappel sur les termes
+exacts du corpus juridique — `IFU`, `CEFORE`, `RCCM`, « article 371 ».
+
+Elle nécessite une migration de la base, fournie **prête à l'emploi mais non
+appliquée** : [`migrations/001_recherche_hybride.sql`](migrations/001_recherche_hybride.sql).
+Le script est additif (aucune réindexation, aucune suppression, réversible).
+Tant qu'il n'est pas exécuté, le comportement reste strictement inchangé.
+
 ## Évaluation
 
 Le projet inclut une démarche d'évaluation continue :
@@ -347,22 +500,60 @@ Le projet inclut une démarche d'évaluation continue :
 
 ---
 
-## Améliorations prévues
+## Feuille de route
 
-- [ ] **Chunking sémantique** (par section/paragraphe plutôt que taille fixe)
-- [ ] **Hybrid Search** (vectoriel + BM25) pour les termes techniques juridiques
-- [ ] **Mémoire de conversation** (questions de suivi contextuelles)
-- [ ] **Métadonnées enrichies** (année, type de document, autorité émettrice)
-- [ ] **Questions de suivi suggérées** après chaque réponse
-- [ ] **Dashboard analytics** à partir des logs Google Sheets
-- [ ] **Support multilingue** (mooré, dioula)
-- [ ] **Pipeline de mise à jour automatique** des documents
+### Fait
+
+- **Mémoire de conversation** — l'historique récent alimente le pipeline RAG ;
+  les questions de suivi (« et combien faut-il de capital ? ») sont
+  correctement rattachées à la question précédente.
+- **Seuil de pertinence** sur le reranking, calibré sur des mesures réelles,
+  avec repli documentaire explicite quand aucun passage ne le franchit.
+- **Diversité des sources** — au plus 3 passages par document, déduplication
+  comprise.
+- **Sources déterministes** — le bloc « Sources consultées » est construit en
+  Python, pas laissé à l'appréciation du modèle.
+- **Année du document** exploitée dans le contexte et à l'affichage, pour
+  distinguer les versions successives d'un même texte (CGI 2021 / 2023 / 2025).
+- **Tests** — suite exécutable sans clé d'API ni accès réseau.
+
+### En attente d'une décision
+
+- **Recherche hybride** (vectoriel + plein texte, fusion RRF) — pour les termes
+  exacts du corpus juridique : `IFU`, `CEFORE`, `RCCM`, « article 371 ».
+  Migration écrite et prête, **non appliquée** :
+  [`migrations/001_recherche_hybride.sql`](migrations/001_recherche_hybride.sql).
+  Additive, sans réindexation, entièrement réversible.
+- **Métadonnées enrichies** (type d'acte, autorité émettrice, date de
+  publication) — le schéma actuel se limite à `contenu · source · thematique`.
+  Nécessite une évolution du schéma **et une réindexation** des 331 documents.
+  L'année, elle, est déjà exploitée sans y toucher, car présente dans le nom
+  des fichiers.
+
+### À faire
+
+- **Chunking sémantique** — par section ou article plutôt qu'à taille fixe
+  (800 mots, chevauchement 200). C'est probablement le plus gros gain de
+  qualité restant sur un corpus de textes de loi structurés en articles.
+- **Documents OCRisés** — `data/OCR/` contient 110 documents qui ne sont pas
+  encore indexés (l'indexeur ne parcourt que les 9 dossiers thématiques).
+- **Questions de suivi suggérées** après chaque réponse.
+- **Notation par réponse** plutôt que par session — utile pour l'évaluation
+  fine ; suppose de rattacher un widget à chaque message.
+- **Dashboard analytics** à partir des logs Google Sheets.
+- **Support multilingue** (mooré, dioula).
+- **Pipeline de mise à jour automatique** des documents.
+- **`Dockerfile`** — mentionné dans la section Déploiement, reste à écrire.
 
 ---
 
 ## Licence
 
-Ce projet est distribué sous licence **MIT** — voir le fichier [LICENSE](LICENSE) pour plus de détails.
+Ce projet est distribué sous licence **MIT**.
+
+> Le fichier `LICENSE` n'est pas encore présent dans le dépôt : ajoutez-y le
+> texte de la licence MIT au nom de HakiliLab pour rendre cette mention
+> opposable.
 
 ---
 
