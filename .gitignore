@@ -1,13 +1,26 @@
+# ── Secrets et identifiants ──────────────────────────────────────────
 .env
+*.credentials.json
 google_credentials.json
-index_builder_neon.py
+
+# ── Environnement Python ─────────────────────────────────────────────
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# ── Données et fichiers produits ─────────────────────────────────────
+data/
+downloads/
+uploads/
+logs/
+
+# ── Notes de travail et sauvegardes locales ──────────────────────────
+# (index_builder_neon.py N'EST PLUS ignoré : c'est le script d'indexation
+#  documenté dans le README, il fait partie du projet.)
 Apropos_backup.py
 export_project.py
+recuperer_suggestions.py
 notes_guichet_entrepreneur.txt
 project_summary.txt
-recuperer_suggestions.py
-downloads/
-.venv/
-__pycache__/
-data/
-*.pyc
