@@ -67,15 +67,38 @@ SUMMARY_MAX_TOKENS = 200
 MODE_ASSISTANT = "assistant"
 MODE_COACH = "coach"
 DEFAULT_MODE = MODE_ASSISTANT
-MODES = (MODE_ASSISTANT, MODE_COACH)
+
+# Le mode Coach est EN CHANTIER : son code reste intégralement dans le dépôt,
+# mais il n'est proposé à l'utilisateur que si la variable d'environnement
+# COACH_ENABLED est explicitement activée.
+#
+# Pourquoi un drapeau plutôt qu'une suppression : le travail sur le mode Coach
+# se poursuit en local (COACH_ENABLED=1 dans le fichier .env, non versionné),
+# tandis que le déploiement, qui ne définit pas la variable, n'expose que le
+# mode Assistant. Aucune branche à maintenir, aucun code à réintroduire le
+# jour de la mise en service.
+COACH_ENABLED = os.environ.get("COACH_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+#: Modes réellement proposés. ``normaliser_mode`` rejette tout ce qui n'y
+#: figure pas : quand le Coach est désactivé, une valeur "coach" reçue du
+#: navigateur (onglet resté ouvert, requête forgée) retombe sur l'Assistant.
+MODES = (MODE_ASSISTANT, MODE_COACH) if COACH_ENABLED else (MODE_ASSISTANT,)
 
 MODE_LABELS = {
     MODE_ASSISTANT: "Assistant",
     MODE_COACH: "Coach",
 }
+# Icônes du sélecteur de mode. Choisies pour opposer ce que les deux modes
+# font réellement : question-réponse contre plan d'action. Un 🤖 ne
+# distinguait rien, les deux modes étant servis par le même modèle.
 MODE_ICONS = {
-    MODE_ASSISTANT: "🤖",
-    MODE_COACH: "🧭",
+    MODE_ASSISTANT: "💬",
+    MODE_COACH: "📋",
 }
 
 
@@ -91,7 +114,7 @@ def normaliser_mode(mode) -> str:
 EMBED_MODEL = "voyage-3"
 RERANK_MODEL = "rerank-2"
 
-# Paramètres du mode Assistant : STRICTEMENT ceux d'origine.
+# Paramètres du mode Assistant : contexte limité.
 ASSISTANT_TOP_K = 30
 ASSISTANT_TOP_N = 5
 
@@ -122,12 +145,23 @@ RETRIEVAL_PARAMS = {
 #   « TVA » filtrée sur Marchés publics → scores 0.377 … 0.273
 #
 # Les questions légitimes ne descendent pas sous 0.67 ; le hors-sujet
-# plafonne à 0.48. 0.50 sépare les deux populations avec une marge
-# confortable des deux côtés.
+# plafonne à 0.48. 0.50 séparait donc les deux populations.
+#
+# Valeur RAMENÉE À 0.30, volontairement PERMISSIVE : sur le corpus réel,
+# 0.50 écartait des passages utiles à des questions légitimes mais formulées
+# de biais (vocabulaire éloigné du document, question large couverte par
+# plusieurs textes), produisant un repli « informations insuffisantes »
+# alors que la base contenait la réponse. Privilégier le rappel coûte moins
+# cher qu'une non-réponse.
+#
+# Contrepartie assumée : du hors-sujet (≤ 0.48) franchit désormais le seuil.
+# Le tri final revient au modèle, dont le prompt système impose de répondre
+# uniquement à partir du contexte fourni et de servir MESSAGE_AUCUN_RESULTAT
+# sinon. Le seuil ne filtre donc plus que le bruit franc.
 #
 # Les scores réels sont journalisés à chaque requête ([RAG] scores=…),
 # ce qui permet de réajuster ce seuil sur des données de production.
-RERANK_THRESHOLD = 0.50
+RERANK_THRESHOLD = 0.30
 
 # Nombre maximal de passages conservés pour un MÊME document source.
 # Mesuré : sur « capital minimum d'une SARL », un seul acte uniforme OHADA

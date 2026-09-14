@@ -239,7 +239,11 @@ app_ui = ui.page_fillable(
     (() => {
         window.gcCurrentMode = "Assistant";
 
-        const indicateur = () => document.getElementById('typing-indicator');
+        // Vrai tant qu'une réponse est en cours de génération. Sert de
+        // repère commun au bouton « Arrêter » et à la barre d'actions, qui
+        // lisaient auparavant l'état de l'indicateur de frappe supprimé.
+        window.gcGenere = false;
+
         const barreMode  = () => document.getElementById('gc-mode-bar');
 
         // ── Bouton « Arrêter » ───────────────────────────────────────
@@ -271,8 +275,7 @@ app_ui = ui.page_fillable(
         };
 
         window.gcSetGenerating = (actif) => {
-            const ind = indicateur();
-            if (ind) ind.style.display = actif ? 'flex' : 'none';
+            window.gcGenere = !!actif;
             const bouton = construireStop();
             if (bouton) {
                 bouton.hidden = !actif;
@@ -282,8 +285,10 @@ app_ui = ui.page_fillable(
 
         // ── Copie d'une réponse ──────────────────────────────────────
         const copier = async (bouton, message) => {
-            const corps = message.querySelector('.message-content, .shiny-chat-message-content')
-                          || message;
+            // Le texte de la réponse vit dans `.shiny-chat-message-content`,
+            // à côté de l'avatar. Copier le message entier embarquerait la
+            // barre d'actions elle-même.
+            const corps = message.querySelector('.shiny-chat-message-content') || message;
             const texte = (corps.innerText || '').trim();
             try {
                 if (navigator.clipboard && window.isSecureContext) {
@@ -312,11 +317,20 @@ app_ui = ui.page_fillable(
         };
 
         const equiperMessages = () => {
+            // Seules les réponses portent la classe `.shiny-chat-message` ;
+            // les tours utilisateur sont des `.shiny-chat-user-message` et
+            // n'ont donc pas de barre d'actions.
             document.querySelectorAll('#chat .shiny-chat-message').forEach(message => {
-                if (message.dataset.gcEquipe === 'true') return;
-                // On n'équipe pas le message d'accueil ni un flux en cours.
-                if (message.querySelector('.shiny-chat-message-stream')) return;
-                message.dataset.gcEquipe = 'true';
+                // On teste la présence réelle de la barre plutôt qu'un
+                // marqueur sur le message : shinychat re-rend ses messages
+                // (React) et peut emporter notre ajout au passage. Un simple
+                // drapeau `dataset` nous empêcherait alors de le reposer.
+                if (message.querySelector(':scope > .gc-msg-actions')) return;
+                // Pas de barre sur le message d'accueil (premier de la liste),
+                // ni sur la réponse en cours de génération : c'est le dernier
+                // message tant que `gcGenere` vaut vrai.
+                if (!message.previousElementSibling) return;
+                if (window.gcGenere && !message.nextElementSibling) return;
 
                 const barre = document.createElement('div');
                 barre.className = 'gc-msg-actions';
@@ -519,34 +533,32 @@ ui.div(
         # ── COLONNE CHAT ──────────────────────────────────────────────────
         ui.div(
 
-            # Zone messages + indicateur de frappe
+            # Zone messages.
+            # Un indicateur de frappe maison vivait ici, hors de la liste de
+            # messages de shinychat : il s'affichait donc EN HAUT du panneau,
+            # détaché de la conversation, et doublait les points animés que
+            # shinychat montre déjà à la place de l'avatar tant que la
+            # réponse est vide. Supprimé.
             ui.div(
-                # Indicateur de frappe (avatar SVG + points animés)
-                ui.div(
-                                    ui.div(
-                    ui.tags.img(
-                        src="burkina-faso-flag-png-large.png",
-                        alt="Burkina Faso",
-                        style="width:32px;height:32px;object-fit:cover;border-radius:50%;border:2px solid #1a5276;display:block;box-shadow:0 1px 4px rgba(0,0,0,0.12);"
-                    ),
-                    class_="avatar avatar-local"
-                ),
-                    
-                    ui.div(
-                        ui.tags.span(class_="dot"),
-                        ui.tags.span(class_="dot"),
-                        ui.tags.span(class_="dot"),
-                        class_="typing-dots"
-                    ),
-                    id="typing-indicator",
-                    class_="typing-indicator",
-                    style="display:none;"
-                ),
                 # Chat principal
                 ui.chat_ui(
                     "chat",
                     width="100%",
                     height="100%",
+                    # Avatar de l'assistant : le drapeau, identique à celui de
+                    # l'indicateur de frappe ci-dessus. On remplace l'icône à
+                    # la source plutôt que de la masquer en CSS : shinychat
+                    # rend un SVG de robot par défaut, et l'ancienne surcharge
+                    # visait `.shiny-chat-message.assistant-message`, une
+                    # classe qui n'existe pas dans shinychat (l'élément est
+                    # `<shiny-chat-message>`). L'attribut est aussi porté par
+                    # le conteneur, donc les messages ajoutés en cours de
+                    # session en héritent.
+                    icon_assistant=ui.tags.img(
+                        src="burkina-faso-flag-png-large.png",
+                        alt="Guichet unique",
+                        class_="gc-bot-avatar",
+                    ),
                     footer=ui.TagList(
                         mode_selector_ui(),
                         voice_dictation_ui(target_input_id="chat_user_input"),

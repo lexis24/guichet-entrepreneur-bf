@@ -360,6 +360,31 @@ class TestModes:
         assert 'data-mode="coach"' in html
 
 
+# ── Mise en veille du mode Coach (COACH_ENABLED) ─────────────────────
+class TestCoachDesactivable:
+    """Le Coach doit disparaître de l'interface sans casser le serveur.
+
+    ``config.MODES`` est neutralisé plutôt que la variable d'environnement :
+    ``COACH_ENABLED`` n'est lu qu'à l'import de ``config``, et recharger le
+    module remplacerait l'objet partagé par ``models`` et ``rag_pipeline``.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _coach_desactive(self, monkeypatch):
+        monkeypatch.setattr(config, "COACH_ENABLED", False)
+        monkeypatch.setattr(config, "MODES", (config.MODE_ASSISTANT,))
+
+    def test_un_mode_coach_recu_du_navigateur_retombe_sur_assistant(self):
+        """Onglet resté ouvert ou requête forgée : aucune fuite du mode."""
+        assert config.normaliser_mode("coach") == config.MODE_ASSISTANT
+        assert config.normaliser_mode("Coach") == config.MODE_ASSISTANT
+
+    def test_aucun_selecteur_rendu_avec_un_seul_mode(self):
+        html = str(mode_selector_ui())
+        assert html.strip() == ""
+        assert "coach" not in html.lower()
+
+
 # ── Questions suggérées ──────────────────────────────────────────────
 class TestSuggestions:
     def test_sans_theme_la_liste_reste_parcourable(self):

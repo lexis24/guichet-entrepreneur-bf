@@ -51,7 +51,7 @@ Chatbot intelligent basé sur une architecture **RAG (Retrieval-Augmented Genera
 | Fonctionnalité | Description |
 |---|---|
 | **Chat intelligent** | Réponses structurées et sourcées, générées par Claude (Anthropic) |
-| **Mode Assistant / Coach** | Assistant répond à une question ; Coach transforme un objectif en plan d'action. Le mode se choisit dans la barre sous la zone de saisie |
+| **Mode Assistant / Coach** | Assistant répond à une question ; Coach transforme un objectif en plan d'action. Le mode se choisit dans la barre sous la zone de saisie. **Le mode Coach est en chantier : il n'apparaît que si `COACH_ENABLED=1`** (voir « Mode Coach en chantier ») |
 | **Mémoire de conversation** | Les derniers échanges alimentent la recherche : « et combien faut-il de capital ? » est rattaché à la question précédente |
 | **Filtrage par thématique** | 9 thématiques sélectionnables (multi-sélection possible) |
 | **Questions suggérées** | Banque de questions et d'objectifs pré-rédigés, filtrés par thématique et par mode |
@@ -338,9 +338,40 @@ permet de réajuster le seuil sur des données de production.
 | `GROQ_API_KEY` | La dictée vocale est indisponible |
 | `GOOGLE_SHEET_ID`, `GOOGLE_CREDENTIALS_JSON` | La journalisation est désactivée |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `NOTIF_EMAIL` | Les suggestions de documents ne déclenchent pas d'e-mail |
+| `COACH_ENABLED` | Le mode Coach n'est pas proposé : seul le mode Assistant est disponible |
 
 Seules `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY` et `DATABASE_URL` sont
 indispensables : leur absence produit une erreur explicite au démarrage.
+
+### 7. Mode Coach en chantier (`COACH_ENABLED`)
+
+Le mode Coach est fonctionnel mais **son affinage se poursuit** : il est donc
+masqué par défaut. Son code reste intégralement dans le dépôt — prompts,
+paramètres de retrieval élargis, sélecteur, tests — et rien n'est à
+réintroduire le jour de la mise en service.
+
+```env
+# .env — en local uniquement (le fichier n'est pas versionné)
+COACH_ENABLED=1
+```
+
+| `COACH_ENABLED` | Interface | `config.MODES` |
+|---|---|---|
+| absent, `0`, vide (déploiement) | Aucun sélecteur de mode affiché | `("assistant",)` |
+| `1`, `true`, `yes`, `on` (poste de travail) | Sélecteur « Mode : … » avec les deux modes | `("assistant", "coach")` |
+
+Deux garde-fous :
+
+- `normaliser_mode()` n'accepte que les modes présents dans `config.MODES`.
+  Une valeur `"coach"` envoyée par un onglet resté ouvert, ou forgée à la main,
+  retombe silencieusement sur l'Assistant : le drapeau n'est pas qu'un
+  masquage visuel.
+- La suite de tests force `COACH_ENABLED=1` (dans `tests/conftest.py`) afin de
+  continuer à couvrir le mode Coach, et `TestCoachDesactivable` vérifie
+  l'état inverse.
+
+Pour la mise en service : définir `COACH_ENABLED=1` dans l'environnement du
+déploiement. Aucune modification de code n'est nécessaire.
 
 ## Indexation des documents
 

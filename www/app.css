@@ -76,6 +76,10 @@
         .shiny-chat-message:hover .gc-msg-actions,
         .gc-msg-actions:focus-within { opacity: 1; }
 
+        /* `shiny-chat-message` est une grille « avatar | contenu » : sans
+           cette ligne, la barre d'actions retomberait sous l'avatar. */
+        .shiny-chat-message > .gc-msg-actions { grid-column: 2; }
+
         .gc-msg-mode {
           font-size: 10px;
           font-weight: 600;
@@ -101,40 +105,28 @@
           .gc-msg-actions { opacity: 1; }
         }
 
-        /* ── AVATAR BOT : remplace le robot par le drapeau ───────────── */
-        
-        /* 1. Cache le SVG robot de l'assistant dans shiny-chat */
-        .shiny-chat-message.assistant-message .message-icon svg,
-        .shiny-chat-message.assistant-message > div:first-child svg {
-            display: none !important;
+        /* ── AVATAR BOT : le drapeau à la place du robot ─────────────── */
+
+        /* 1. L'image elle-même est fournie par `icon_assistant=` dans
+              app.py. Shinychat l'insère dans `.message-icon`, qui porte
+              déjà `border-radius: 50%` et `overflow: clip` ; il reste à
+              annuler son `object-fit: contain` par défaut, qui laisserait
+              des bandes blanches autour du drapeau. */
+        .message-icon > .gc-bot-avatar {
+            width: 100% !important;
+            height: 100% !important;
+            object-fit: cover !important;
         }
 
-        /* 2. Affiche le drapeau Burkina à la place */
-        .shiny-chat-message.assistant-message .message-icon,
-        .shiny-chat-message.assistant-message > div:first-child {
+        /* 2. Cerclage aux couleurs de l'application. */
+        .shiny-chat-message .message-icon {
             width: 32px !important;
             height: 32px !important;
-            min-width: 32px !important;
-            border-radius: 50% !important;
-            overflow: hidden !important;
+            min-width: 32px;
             border: 2px solid #1a5276 !important;
-            background-image: url('burkina-faso-flag-png-large.png') !important;
-            background-size: cover !important;
-            background-position: center !important;
-            background-color: transparent !important;
-            flex-shrink: 0 !important;
+            flex-shrink: 0;
         }
 
-        /* 3. Typing indicator : même traitement */
-        .typing-indicator .avatar-local img {
-            width: 32px;
-            height: 32px;
-            object-fit: cover;
-            border-radius: 50%;
-            border: 2px solid #1a5276;
-            display: block;
-        }
-        
                 /* ── DRAPEAU INLINE DANS LE TITRE ────────────────────────────── */
         .header-flag-inline {
             width: 22px;
@@ -146,39 +138,10 @@
             display: inline-block;
         }
 
-        /* ── INDICATEUR DE FRAPPE ────────────────────────────────────── */
-        .typing-indicator {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          padding: 8px 14px;
-          margin: 6px 0;
-        }
-        .typing-dots {
-          display: flex;
-          align-items: center;
-          gap: 4px;
-          background-color: #ffffff;
-          border-radius: 16px 16px 16px 4px;
-          padding: 10px 14px;
-          box-shadow: 0 1px 4px rgba(0,0,0,0.07);
-          border-left: 3px solid #1a5276;
-        }
-        .dot {
-          width: 7px;
-          height: 7px;
-          background-color: #1a5276;
-          border-radius: 50%;
-          animation: bounce 1.2s infinite ease-in-out;
-        }
-        .dot:nth-child(1) { animation-delay: 0s; }
-        .dot:nth-child(2) { animation-delay: 0.2s; }
-        .dot:nth-child(3) { animation-delay: 0.4s; }
-
-        @keyframes bounce {
-          0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
-          30%            { transform: translateY(-6px); opacity: 1; }
-        }
+        /* L'indicateur de frappe maison (.typing-indicator, .typing-dots,
+           .dot, @keyframes bounce) vivait ici. Supprimé avec son balisage :
+           shinychat anime déjà des points à la place de l'avatar tant que la
+           réponse est vide, et au bon endroit dans le fil. */
 
         *, *::before, *::after { box-sizing: border-box; }
 
@@ -325,22 +288,31 @@
           background: transparent;
         }
 
-        /* Bulles utilisateur */
-        .shiny-chat-message.user-message,
+        /* Bulles utilisateur.
+           L'élément réellement rendu par shinychat est `shiny-user-message` ;
+           `.shiny-chat-message.user-message` ne correspondait à rien.
+           `!important` sur les propriétés que shinychat pose lui-même : sa
+           feuille est injectée en dépendance et passe après app.css. */
+        .shiny-chat-user-message,
         .chat-message.user {
-          background-color: #d6eaf8;
+          background-color: #d6eaf8 !important;
           color: #1a3a52;
-          border-radius: 16px 16px 4px 16px;
-          padding: 10px 14px;
+          border-radius: 16px 16px 4px 16px !important;
+          padding: 10px 14px !important;
           margin: 6px 0 6px auto;
           max-width: 75%;
           box-shadow: 0 1px 3px rgba(0,0,0,0.08);
           font-size: 14px;
           line-height: 1.5;
         }
-        /* Bulles assistant */
-        .shiny-chat-message.assistant-message,
+        /* Bulles assistant.
+           `shiny-chat-message` est une grille « avatar + contenu » : la bulle
+           est le contenu, pas l'élément entier, sinon le fond blanc engloberait
+           aussi le drapeau. */
+        .shiny-chat-message > .shiny-chat-message-content,
         .chat-message.assistant {
+          display: block;
+          align-self: start !important;
           background-color: #ffffff;
           color: #2c3e50;
           border-radius: 16px 16px 16px 4px;
@@ -452,7 +424,11 @@
             margin-bottom: 6px;
         }
 
-        * ── RESPONSIVE ──────────────────────────────────────────────── */
+        /* ── RESPONSIVE ─────────────────────────────────────────────────
+           Le `/` ouvrant de ce commentaire manquait : le navigateur lisait
+           donc tout le bloc `@media` qui suit comme le corps d'une règle au
+           sélecteur invalide, et le jetait. Toute la mise en page mobile
+           était inerte. */
         @media (max-width: 768px) {
           .app-header {
             padding: 10px 12px;
@@ -494,19 +470,18 @@
             margin-bottom: 10px;
             gap: 4px;
           }
-                  @media (max-width: 768px) {
-            .gc-toolbar {
-                padding: 3px 10px;
-                min-height: 34px;
-            }
-            .rating-bar {
-                padding: 4px 10px;
-            }
-            .rating-label {
-                font-size: 11px;
-            }
-        }
           .sidebar-close-btn:hover { background-color: #eaf0f6; }
+
+          /* Barre d'outils et notation resserrées (auparavant dans un
+             `@media` imbriqué redondant, à la même largeur). */
+          .gc-toolbar { padding: 3px 10px; min-height: 34px; }
+          .rating-bar { padding: 4px 10px; }
+          .rating-label { font-size: 11px; }
+
+          /* Bulles plus larges sur petit écran (repris de styles.css). */
+          .shiny-chat-user-message { max-width: 88%; }
+          .shiny-chat-message > .shiny-chat-message-content { max-width: 92%; }
+
           /* Overlay sombre */
           .sidebar-overlay {
             display: block;
@@ -521,5 +496,19 @@
           .sidebar-overlay.active {
             opacity: 1;
             pointer-events: auto;
+          }
+        }
+
+        /* ── RESPONSIVE — très petit écran ───────────────────────────────
+           Repris de styles.css, qui n'était chargé par aucune page. Seules
+           les règles qui ajoutent quelque chose au palier 768px sont
+           conservées : on récupère de la largeur utile de texte. */
+        @media (max-width: 480px) {
+          .chat-messages-wrapper { padding: 0 6px; }
+          .rating-bar { padding: 5px 12px; }
+          .shiny-chat-input-container button,
+          .chat-input-container button {
+            padding: 8px 10px;
+            font-size: 13px;
           }
         }

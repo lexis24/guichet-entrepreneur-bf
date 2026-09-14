@@ -342,7 +342,7 @@ def build_context(docs: list) -> str:
         annee = extraire_annee(d.get("source", ""))
         entete = f"[Source : {d['source']}"
         if annee:
-            entete += f" — année : {annee}"
+            entete += f" | année : {annee}"
         entete += "]"
         blocs.append(f"{entete}\n{d['contenu']}")
     return "\n\n---\n\n".join(blocs)

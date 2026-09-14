@@ -292,6 +292,13 @@ _JS_TEMPLATE = """
 """
 
 
+#: Description affichée sous chaque libellé du menu.
+_DESCRIPTIONS = {
+    config.MODE_ASSISTANT: "Répond à vos questions à partir de la base documentaire.",
+    config.MODE_COACH: "Vous accompagne pas à pas : étapes, documents, prochaine action.",
+}
+
+
 def _option(mode: str, description: str) -> ui.Tag:
     return ui.tags.button(
         ui.tags.span("✓", class_="gc-mode-check", aria_hidden="true"),
@@ -310,14 +317,27 @@ def _option(mode: str, description: str) -> ui.Tag:
     )
 
 
-def mode_selector_ui() -> ui.Tag:
-    """Retourne le sélecteur de mode (bouton + menu + style + contrôleur JS)."""
+def mode_selector_ui():
+    """Retourne le sélecteur de mode (bouton + menu + style + contrôleur JS).
+
+    Un sélecteur n'a de sens qu'à partir de deux modes : lorsque ``config.MODES``
+    n'en contient qu'un — cas du mode Coach désactivé (``COACH_ENABLED``) — rien
+    n'est rendu. Le serveur reste correct sans le composant : ``_mode_actif()``
+    retombe alors sur ``config.DEFAULT_MODE`` via ``normaliser_mode``.
+    """
     import json
+
+    if len(config.MODES) < 2:
+        return ui.TagList()
+
+    # Le contrôleur JS ne connaît que les modes activés : un identifiant absent
+    # de LABELS est refusé par setMode().
+    libelles_actifs = {mode: config.MODE_LABELS[mode] for mode in config.MODES}
 
     javascript = (
         _JS_TEMPLATE.replace("__INPUT_ID__", MODE_INPUT_ID)
         .replace("__DEFAULT_MODE__", config.DEFAULT_MODE)
-        .replace("__LABELS__", json.dumps(config.MODE_LABELS, ensure_ascii=False))
+        .replace("__LABELS__", json.dumps(libelles_actifs, ensure_ascii=False))
     )
 
     return ui.div(
@@ -338,14 +358,7 @@ def mode_selector_ui() -> ui.Tag:
             ),
             ui.div(
                 ui.tags.p("Mode", class_="gc-mode-menu-title"),
-                _option(
-                    config.MODE_ASSISTANT,
-                    "Répond à vos questions à partir de la base documentaire.",
-                ),
-                _option(
-                    config.MODE_COACH,
-                    "Vous accompagne pas à pas : étapes, documents, prochaine action.",
-                ),
+                *[_option(mode, _DESCRIPTIONS[mode]) for mode in config.MODES],
                 id="gc-mode-menu",
                 class_="gc-mode-menu",
                 role="menu",

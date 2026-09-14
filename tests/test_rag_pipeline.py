@@ -23,12 +23,17 @@ class TestSeuilPertinence:
     def test_conserve_tous_les_passages_pertinents(self, documents):
         assert len(rp.filtrer_par_pertinence(documents)) == 6
 
-    def test_seuil_calibre_sur_les_mesures_reelles(self):
-        """Le seuil doit séparer les deux populations observées.
+    def test_seuil_sous_le_plancher_des_questions_legitimes(self):
+        """Le seuil ne doit jamais rejeter une question légitime.
 
-        Mesures : questions légitimes ≥ 0.67, hors-sujet ≤ 0.48.
+        Mesures sur rerank-2 : questions légitimes ≥ 0.67, hors-sujet ≤ 0.48.
+        Le seuil retenu (0.30) est délibérément PERMISSIF : il passe sous le
+        plancher du hors-sujet pour privilégier le rappel, le tri final
+        revenant au modèle via sa règle de repli. La borne haute (0.67) est
+        donc la seule contrainte dure — au-delà, des questions légitimes
+        seraient silencieusement écartées.
         """
-        assert 0.48 < config.RERANK_THRESHOLD < 0.67
+        assert 0 < config.RERANK_THRESHOLD < 0.67
 
     def test_document_sans_score_est_conserve(self):
         """Reranking indisponible → mieux vaut un contexte non filtré."""
@@ -285,8 +290,10 @@ class TestReplietErreurs:
     def test_aucun_passage_pertinent_declenche_le_repli(self, monkeypatch):
         """Aucune preuve documentaire → pas de réponse juridique fabriquée."""
         faibles = [
+            # Score choisi nettement sous RERANK_THRESHOLD (0.30) : le test
+            # porte sur le repli, pas sur le réglage exact du seuil.
             {"source": "hors_sujet.pdf", "thematique": "t", "contenu": "x",
-             "rerank_score": 0.30},
+             "rerank_score": 0.15},
         ]
         monkeypatch.setattr(rp, "retrieve_documents", lambda *a, **k: faibles)
         monkeypatch.setattr(rp, "rerank_documents", lambda *a, **k: faibles)

@@ -25,6 +25,10 @@ os.environ.setdefault(
     "DATABASE_URL", "postgresql://test:test@localhost:5432/test?sslmode=disable"
 )
 os.environ.setdefault("GROQ_API_KEY", "gsk-test-nonfonctionnelle")
+# Le mode Coach reste EN CHANTIER et désactivé en déploiement, mais son code
+# demeure maintenu : la suite de tests l'exécute donc toujours. Les deux tests
+# de TestCoachDesactivable couvrent l'état inverse en neutralisant config.MODES.
+os.environ.setdefault("COACH_ENABLED", "1")
 # Journalisation Google Sheets volontairement NON configurée : les tests
 # vérifient que l'application fonctionne sans elle.
 os.environ.pop("GOOGLE_SHEET_ID", None)

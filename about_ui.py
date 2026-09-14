@@ -484,6 +484,27 @@ def about_modal_ui():
             animation: aboutPulseScale 3s ease-in-out infinite;
         }
 
+        /* Cadre du logo Hakili Lab. La classe `about-hakili-cadre` était
+           posée sur le visuel, mais ses règles vivaient dans www/styles.css,
+           qu'aucune page ne charge : le cadre n'apparaissait pas. Elles
+           atterrissent ici plutôt que dans app.css parce que l'animation
+           `aboutPulseScale` est définie dans cette même feuille. */
+        .about-hakili-cadre img {
+            width: 140px;
+            height: auto;
+            border-radius: 50%;
+            border: 4px solid #1a5276;
+            padding: 10px;
+            background-color: #ffffff;
+            box-shadow: 0 4px 20px rgba(26, 82, 118, 0.25);
+            animation: aboutPulseScale 3s ease-in-out infinite;
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+        .about-hakili-cadre img:hover {
+            transform: scale(1.05);
+            box-shadow: 0 8px 30px rgba(26, 82, 118, 0.35);
+        }
+
         /* -------------------------------------------------------------------------
            KEYFRAMES
         ------------------------------------------------------------------------- */
