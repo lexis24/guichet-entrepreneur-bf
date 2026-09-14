@@ -51,71 +51,13 @@ print("✅ Connexion Neon + Voyage AI initialisée")
 # dans rag_pipeline.py (fonction unique build_prompt_for_mode).
 
 
-#: Message d'accueil en texte brut. Conservé pour les exports et comme
-#: repli : la version affichée à l'écran est construite par accueil_ui().
+#: Message d'accueil, également réutilisé par le bouton « Nouveau chat ».
 MESSAGE_ACCUEIL = (
     "Bonjour et bienvenue ! Vous voulez créer votre entreprise, comprendre vos "
     "obligations fiscales ou connaître vos droits en tant qu'employeur au "
     "Burkina Faso ? Choisissez une thématique et posez votre question. "
     "Je suis prêt !"
 )
-
-#: Trois entrées en matière proposées sur l'écran d'accueil.
-#:
-#: Le libellé reste court pour ne pas alourdir l'écran ; c'est l'attribut
-#: `data-suggestion` qui porte la question réellement insérée dans la zone de
-#: saisie. Elles sont volontairement prises dans trois thématiques
-#: différentes, pour donner à voir l'étendue de la base plutôt que trois
-#: variantes d'un même sujet.
-PISTES_ACCUEIL = (
-    ("Créer une SARL", "Quel est le coût de création d'une SARL au Burkina Faso ?"),
-    ("Taux de TVA", "Quel est le taux de TVA applicable au Burkina Faso ?"),
-    ("Obtenir un IFU", "Comment obtenir un numéro IFU ?"),
-)
-
-
-def accueil_ui():
-    """Écran d'accueil du chat, affiché tant qu'aucune question n'est posée.
-
-    Rendu par shinychat via `Chat(greeting=...)`, à l'intérieur de
-    `.shiny-chat-greeting`. Il disparaît de lui-même au premier message.
-
-    Les pistes portent la classe `suggestion`, reconnue nativement par
-    shinychat : un clic recopie `data-suggestion` dans la zone de saisie,
-    sans JavaScript de notre part. Le texte visible peut donc rester bref.
-    """
-    return ui.div(
-        ui.tags.img(
-            src="burkina-faso-flag-png-large.png",
-            alt="",
-            aria_hidden="true",
-            class_="gc-accueil-embleme",
-        ),
-        ui.tags.h2("Bonjour et bienvenue", class_="gc-accueil-titre"),
-        ui.tags.p(
-            "Création d'entreprise, fiscalité, marchés publics, droit du "
-            "travail : posez votre question, j'y réponds à partir des textes "
-            "officiels du Burkina Faso.",
-            class_="gc-accueil-texte",
-        ),
-        ui.div(
-            *[
-                ui.tags.button(
-                    libelle,
-                    type="button",
-                    class_="suggestion gc-piste",
-                    **{"data-suggestion": question},
-                )
-                for libelle, question in PISTES_ACCUEIL
-            ],
-            class_="gc-accueil-pistes",
-        ),
-        ui.tags.p(
-            "Ou filtrez par thématique dans le panneau de gauche.",
-            class_="gc-accueil-note",
-        ),
-        class_="gc-accueil",
-    )
 
 
 class _Boite:
@@ -674,14 +616,24 @@ def server(input: Inputs, output: Outputs, session: Session):
     # Mode utilisé lors du dernier échange (détection des basculements).
     dernier_mode = reactive.Value(DEFAULT_MODE)
     
-    # Le message d'accueil passe par `greeting=` et non par `messages=` :
-    # shinychat ≥ 0.7 refuse `messages=` tant que la fonctionnalité
-    # d'historique est active (un message de démarrage n'a pas de tour à
-    # enregistrer), et l'application plantait au démarrage en conteneur.
-    # `greeting=` est le paramètre prévu pour ce cas, présent depuis 0.6 :
-    # le texte s'affiche sans entrer dans l'historique du modèle ni dans les
-    # exports Word/PDF, ce qui est de toute façon le comportement voulu.
-    chat = ui.Chat(id="chat", greeting=accueil_ui())
+    # Le message d'accueil est envoyé APRÈS la création du chat, et non par
+    # `messages=` : shinychat ≥ 0.7 refuse `messages=` tant que la
+    # fonctionnalité d'historique est active, ce qui faisait planter
+    # l'application au démarrage en conteneur.
+    #
+    # `append_message()` est la voie recommandée par la bibliothèque elle-même
+    # et fonctionne sur les deux versions. Le rendu est celui d'un message
+    # ordinaire de l'assistant — avatar compris — comme avant.
+    chat = ui.Chat(id="chat")
+
+    @reactive.effect
+    async def _message_accueil():
+        """Affiche l'accueil une seule fois, à l'ouverture de la session.
+
+        L'effet ne dépend d'aucune valeur réactive : il s'exécute au premier
+        passage puis n'est plus jamais invalidé.
+        """
+        await chat.append_message(MESSAGE_ACCUEIL)
     init_voice_dictation(
         input,
         output,
@@ -1193,9 +1145,6 @@ def server(input: Inputs, output: Outputs, session: Session):
         """
         stream_controller.cancel()
 
-        # Le greeting SURVIT à clear_messages() : il est conservé tant que
-        # `greeting=True` n'est pas demandé. Inutile — et nuisible — de le
-        # ré-ajouter ensuite, il s'afficherait en double.
         await chat.clear_messages()
         chat_model.set_turns([])
 
@@ -1207,6 +1156,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         ui.update_selectize("question_suggeree", selected="", session=session)
         ui.update_radio_buttons("note_satisfaction", selected=None, session=session)
 
+        await chat.append_message(MESSAGE_ACCUEIL)
         await _basculer_generation(False)
 
     #  Gestionnaire de suggestions
