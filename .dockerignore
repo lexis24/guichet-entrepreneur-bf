@@ -1,0 +1,49 @@
+# Contexte de build : tout ce qui ne doit PAS entrer dans l'image.
+#
+# Sans ce fichier, le `COPY . .` du Dockerfile embarquait :
+#   - .env          → les clés d'API se retrouvaient dans une couche de
+#                     l'image, lisible par quiconque obtient celle-ci, alors
+#                     que docker-compose les fournit déjà via `env_file` ;
+#   - data/         → le corpus PDF (plusieurs gigaoctets), utile seulement à
+#                     l'indexation, jamais à l'exécution ;
+#   - .git/         → l'historique complet du dépôt ;
+#   - .venv/        → un environnement Python d'un autre système d'exploitation.
+
+# ── Secrets ──────────────────────────────────────────────────────────
+.env
+*.credentials.json
+google_credentials.json
+
+# ── Environnements Python ────────────────────────────────────────────
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# ── Historique et outillage ──────────────────────────────────────────
+.git/
+.gitignore
+.vscode/
+.claude/
+
+# ── Données volumineuses, inutiles à l'exécution ─────────────────────
+# Le corpus est interrogé via Neon (pgvector), pas depuis le disque : seule
+# l'indexation (index_builder_neon.py) lit data/, et elle ne tourne pas dans
+# le conteneur.
+data/
+downloads/
+logs/
+
+# uploads/ est monté en volume par docker-compose : son contenu doit persister
+# entre deux reconstructions, donc ne pas être figé dans l'image.
+uploads/
+
+# ── Développement ────────────────────────────────────────────────────
+tests/
+notes_guichet_entrepreneur.txt
+project_summary.txt
+export_project.py
+recuperer_suggestions.py
+Apropos_backup.py
+README.md

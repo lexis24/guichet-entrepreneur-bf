@@ -1,0 +1,52 @@
+# Déploiement du Guichet de l'Entrepreneur (VPS).
+#
+# L'attribut `version:` a été retiré : obsolète depuis Compose V2, il ne
+# produisait qu'un avertissement à chaque commande.
+
+services:
+  app:
+    build: .
+    container_name: guichet-entrepreneur
+    restart: always
+
+    ports:
+      - "8000:8000"
+
+    # Clés d'API et URL de la base. Ce fichier reste SUR LE SERVEUR et n'est
+    # ni versionné ni copié dans l'image (voir .dockerignore).
+    #
+    # Le mode Coach est en chantier : ne PAS définir COACH_ENABLED ici, son
+    # absence suffit à n'exposer que le mode Assistant.
+    env_file:
+      - .env
+
+    volumes:
+      # Pièces jointes du formulaire « Suggérer un document » : seul chemin
+      # écrit par l'application à l'exécution. Le volume les préserve d'une
+      # reconstruction à l'autre.
+      - ./uploads:/app/uploads
+
+      # NOTE : le montage `./www:/app/www:ro` a été retiré. Les fichiers
+      # statiques sont déjà dans l'image, et le montage créait deux sources de
+      # vérité : un ./www non à jour sur le serveur masquait silencieusement
+      # le CSS fraîchement construit. Si tu veux retoucher une feuille de
+      # style sans reconstruire, remets cette ligne temporairement.
+
+    # Journalisation : l'application écrit sur la sortie standard (aucun
+    # fichier de log). Sans plafond, `docker compose logs` grossit
+    # indéfiniment sur un serveur qui tourne des mois.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # Redémarrage automatique si l'application ne répond plus. `restart:
+    # always` ne couvre que les processus morts, pas un serveur qui répond
+    # encore mais sert des erreurs.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/').read()"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 3

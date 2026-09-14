@@ -480,15 +480,56 @@ Secrets à configurer sur le Space : `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`, `DAT
 
 ### Option 2 — VPS (Hetzner)
 
-Grâce à l'architecture Neon + Voyage AI, l'image Docker est **très légère** (aucune donnée embarquée) :
+Grâce à l'architecture Neon + Voyage AI, l'image Docker est **très légère** :
+le corpus n'est pas embarqué, il vit dans la base et l'application l'interroge
+par le réseau.
+
+`Dockerfile`, `docker-compose.yml` et `.dockerignore` sont **versionnés dans
+le dépôt** : le serveur n'a plus de copie divergente à maintenir.
 
 ```bash
-# Sur le serveur (Ubuntu 22.04)
-docker build -t guichet-entrepreneur .
-docker run -d -p 80:7860 --env-file .env guichet-entrepreneur
+# Sur le serveur, dans le dossier du dépôt
+git pull
+docker compose build
+docker compose up -d
+docker compose logs -f
 ```
 
-Un serveur **CPX22** (2 vCPU, 4 GB RAM) suffit largement car la consommation mémoire de l'app est d'environ 200–300 MB.
+Un serveur **CPX22** (2 vCPU, 4 GB RAM) suffit largement : la consommation
+mémoire de l'application tourne autour de 200–300 MB.
+
+**Ce que le serveur doit contenir en propre :** un fichier `.env`, jamais
+versionné ni copié dans l'image. Ne pas y définir `COACH_ENABLED` — son
+absence suffit à n'exposer que le mode Assistant (voir « Mode Coach en
+chantier »).
+
+**Après une mise à jour de `requirements.txt`**, forcer la reconstruction des
+dépendances, que le cache de Docker conserverait sinon :
+
+```bash
+docker compose build --no-cache
+docker compose up -d
+```
+
+#### Pourquoi ces trois fichiers sont ce qu'ils sont
+
+- **`.dockerignore`** : sans lui, `COPY . .` embarquait `.env` dans une couche
+  de l'image — les clés d'API devenaient lisibles par quiconque obtient
+  celle-ci, alors que `env_file` les fournit déjà à l'exécution. Il écarte
+  aussi `data/` (le corpus, plusieurs gigaoctets, utile seulement à
+  l'indexation) et `.git/`.
+- **Versions figées** dans `requirements.txt` : une construction sans
+  épinglage installait les dernières versions publiées, différentes de celles
+  testées. Le déploiement plantait au démarrage tandis que l'application
+  fonctionnait en local.
+- **Pas de `gcc` ni de `libpq-dev`** : `psycopg2-binary` fournit des roues
+  précompilées (x86_64 et aarch64) et le reste est en Python pur. Ces paquets
+  alourdissaient l'image sans jamais servir.
+- **`healthcheck`** : `restart: always` ne relance qu'un processus mort, pas
+  un serveur qui répond encore mais sert des erreurs.
+- **Plafond sur les journaux** : l'application écrit sur la sortie standard ;
+  sans `max-size`, les journaux Docker grossissent indéfiniment sur un serveur
+  qui tourne des mois.
 
 
 ---
