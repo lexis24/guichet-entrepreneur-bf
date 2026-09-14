@@ -616,7 +616,14 @@ def server(input: Inputs, output: Outputs, session: Session):
     # Mode utilisé lors du dernier échange (détection des basculements).
     dernier_mode = reactive.Value(DEFAULT_MODE)
     
-    chat = ui.Chat(id="chat", messages=[MESSAGE_ACCUEIL])
+    # Le message d'accueil passe par `greeting=` et non par `messages=` :
+    # shinychat ≥ 0.7 refuse `messages=` tant que la fonctionnalité
+    # d'historique est active (un message de démarrage n'a pas de tour à
+    # enregistrer), et l'application plantait au démarrage en conteneur.
+    # `greeting=` est le paramètre prévu pour ce cas, présent depuis 0.6 :
+    # le texte s'affiche sans entrer dans l'historique du modèle ni dans les
+    # exports Word/PDF, ce qui est de toute façon le comportement voulu.
+    chat = ui.Chat(id="chat", greeting=MESSAGE_ACCUEIL)
     init_voice_dictation(
         input,
         output,
@@ -1113,6 +1120,9 @@ def server(input: Inputs, output: Outputs, session: Session):
         """
         stream_controller.cancel()
 
+        # Le greeting SURVIT à clear_messages() : il est conservé tant que
+        # `greeting=True` n'est pas demandé. Inutile — et nuisible — de le
+        # ré-ajouter ensuite, il s'afficherait en double.
         await chat.clear_messages()
         chat_model.set_turns([])
 
@@ -1124,7 +1134,6 @@ def server(input: Inputs, output: Outputs, session: Session):
         ui.update_selectize("question_suggeree", selected="", session=session)
         ui.update_radio_buttons("note_satisfaction", selected=None, session=session)
 
-        await chat.append_message(MESSAGE_ACCUEIL)
         await _basculer_generation(False)
 
     #  Gestionnaire de suggestions

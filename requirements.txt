@@ -1,24 +1,46 @@
-# Toutes les dépendances nécessaires pour le projet
-shiny
-chatlas
-anthropic
-python-dotenv
-gspread
-google-auth
-google-auth-oauthlib
-google-auth-httplib2
-google-api-python-client
-voyageai
-psycopg2-binary
-reportlab
-python-docx
-markdown
-beautifulsoup4
-groq>=0.4.0
+# Dépendances du projet, VERSIONS FIGÉES.
+#
+# Pourquoi figer : sans épinglage, `docker compose build` installait les
+# dernières versions publiées, différentes de celles du poste de
+# développement. L'application plantait au démarrage en conteneur
+# (shinychat 0.7 refusant `Chat(messages=...)`) alors qu'elle fonctionnait en
+# local avec 0.6. Les sélecteurs CSS et le balisage du chat dépendent de la
+# version de shinychat : le conteneur doit exécuter ce qui a été testé.
+#
+# Pour mettre à jour une dépendance : modifier la version ici, relancer la
+# suite de tests ET vérifier l'interface du chat, puis committer.
 
-# Extraction du texte des PDF, utilisée par index_builder_neon.py
-# (le README mentionnait PyMuPDF : le code utilise pypdf)
-pypdf>=5.0
+# ── Interface web ────────────────────────────────────────────────────
+shiny==1.6.3
+shinychat==0.6.0
 
-# Tests (développement)
-pytest>=8.0
+# ── Modèles de langage ───────────────────────────────────────────────
+chatlas==0.19.2
+anthropic==0.120.0
+voyageai==0.5.0
+groq==1.7.0
+
+# ── Base de données ──────────────────────────────────────────────────
+psycopg2-binary==2.9.12
+
+# ── Journalisation Google Sheets ─────────────────────────────────────
+gspread==6.2.1
+google-auth==2.56.2
+google-auth-oauthlib==1.4.0
+google-auth-httplib2==0.4.0
+google-api-python-client==2.198.0
+
+# ── Exports Word / PDF ───────────────────────────────────────────────
+reportlab==5.0.0
+python-docx==1.2.0
+Markdown==3.10.2
+beautifulsoup4==4.15.0
+
+# ── Configuration ────────────────────────────────────────────────────
+python-dotenv==1.2.2
+
+# ── Extraction du texte des PDF (index_builder_neon.py) ──────────────
+pypdf==6.14.2
+
+# ── Tests (développement) ────────────────────────────────────────────
+pytest==9.1.1
