@@ -360,6 +360,37 @@ class TestModes:
         assert 'data-mode="coach"' in html
 
 
+# ── Écran d'accueil du chat ──────────────────────────────────────────
+class TestAccueil:
+    """`accueil_ui()` remplace le message d'accueil en texte brut."""
+
+    def test_structure_rendue(self):
+        html = str(app.accueil_ui())
+        assert 'class="gc-accueil"' in html
+        assert "gc-accueil-embleme" in html
+        assert "Bonjour et bienvenue" in html
+
+    def test_pistes_cliquables(self):
+        """La classe `suggestion` est ce qui rend la pastille active.
+
+        C'est shinychat qui la reconnaît et recopie `data-suggestion` dans la
+        zone de saisie : la perdre transformerait les pastilles en simple
+        décoration, sans erreur visible.
+        """
+        html = str(app.accueil_ui())
+        assert html.count("suggestion gc-piste") == len(app.PISTES_ACCUEIL)
+        for _, question in app.PISTES_ACCUEIL:
+            assert "data-suggestion=" in html
+            assert question.split(" ")[1] in html
+
+    def test_libelles_courts(self):
+        """Le libellé visible reste bref ; la question complète va dans
+        `data-suggestion`. Sans quoi l'écran d'accueil s'alourdit."""
+        for libelle, question in app.PISTES_ACCUEIL:
+            assert len(libelle) <= 20
+            assert len(question) > len(libelle)
+
+
 # ── Mise en veille du mode Coach (COACH_ENABLED) ─────────────────────
 class TestCoachDesactivable:
     """Le Coach doit disparaître de l'interface sans casser le serveur.

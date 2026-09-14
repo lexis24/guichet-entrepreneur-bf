@@ -512,3 +512,98 @@
             font-size: 13px;
           }
         }
+
+/* ── ÉCRAN D'ACCUEIL DU CHAT ─────────────────────────────────────────
+   Rendu par shinychat dans `.shiny-chat-greeting`, il occupe la zone de
+   conversation tant qu'aucune question n'est posée. Balisage produit par
+   `accueil_ui()` dans app.py.
+
+   Parti pris : peu d'éléments, beaucoup de blanc, une seule couleur
+   d'accent (le bleu #1a5276 déjà utilisé partout ailleurs). Le gris
+   #7f8c8d porte le texte secondaire pour que le regard aille au titre
+   puis aux pistes.                                                       */
+
+.gc-accueil {
+    max-width: 520px;
+    margin: 0 auto;
+    padding: 8px 16px 4px 16px;
+    text-align: center;
+}
+
+/* Emblème : même drapeau que l'avatar des réponses, en plus grand. Le
+   cercle et l'ombre très douce l'ancrent sans l'alourdir. */
+.gc-accueil-embleme {
+    width: 52px;
+    height: 52px;
+    object-fit: cover;
+    border-radius: 50%;
+    border: 1px solid #dde1e7;
+    box-shadow: 0 2px 10px rgba(26, 82, 118, 0.12);
+    margin-bottom: 18px;
+}
+
+.gc-accueil-titre {
+    margin: 0 0 10px 0;
+    font-size: 1.4rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: #1a5276;
+}
+
+.gc-accueil-texte {
+    margin: 0 auto 22px auto;
+    max-width: 42ch;
+    font-size: 0.95rem;
+    line-height: 1.65;
+    color: #7f8c8d;
+}
+
+.gc-accueil-pistes {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+/* Pastilles. `.suggestion` est la classe de shinychat : elle apporte le
+   comportement au clic, mais aussi un soulignement et un « ✦ » en suffixe
+   qui jureraient ici. Les deux sont neutralisés. */
+.gc-accueil-pistes .gc-piste {
+    background: #ffffff;
+    border: 1px solid #dde1e7;
+    border-radius: 999px;
+    padding: 7px 15px;
+    font-size: 0.83rem;
+    font-weight: 500;
+    color: #1a5276;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background-color 0.15s, border-color 0.15s, transform 0.15s;
+}
+.gc-accueil-pistes .gc-piste::after { content: none; }
+.gc-accueil-pistes .gc-piste:hover {
+    background: #eaf0f6;
+    border-color: #1a5276;
+    transform: translateY(-1px);
+}
+.gc-accueil-pistes .gc-piste:focus-visible {
+    outline: 2px solid #1a5276;
+    outline-offset: 2px;
+}
+
+.gc-accueil-note {
+    margin: 0;
+    font-size: 0.75rem;
+    color: #95a5a6;
+}
+
+@media (max-width: 768px) {
+    .gc-accueil { padding-top: 0; }
+    .gc-accueil-embleme { width: 44px; height: 44px; margin-bottom: 14px; }
+    .gc-accueil-titre { font-size: 1.2rem; }
+    .gc-accueil-texte { font-size: 0.9rem; margin-bottom: 18px; }
+    /* Le panneau de filtres passe sous le chat en écran étroit : l'invitation
+       à « regarder à gauche » n'y a plus de sens. */
+    .gc-accueil-note { display: none; }
+}

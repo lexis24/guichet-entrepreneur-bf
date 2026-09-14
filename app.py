@@ -51,13 +51,71 @@ print("✅ Connexion Neon + Voyage AI initialisée")
 # dans rag_pipeline.py (fonction unique build_prompt_for_mode).
 
 
-#: Message d'accueil, également réutilisé par le bouton « Nouveau chat ».
+#: Message d'accueil en texte brut. Conservé pour les exports et comme
+#: repli : la version affichée à l'écran est construite par accueil_ui().
 MESSAGE_ACCUEIL = (
     "Bonjour et bienvenue ! Vous voulez créer votre entreprise, comprendre vos "
     "obligations fiscales ou connaître vos droits en tant qu'employeur au "
     "Burkina Faso ? Choisissez une thématique et posez votre question. "
     "Je suis prêt !"
 )
+
+#: Trois entrées en matière proposées sur l'écran d'accueil.
+#:
+#: Le libellé reste court pour ne pas alourdir l'écran ; c'est l'attribut
+#: `data-suggestion` qui porte la question réellement insérée dans la zone de
+#: saisie. Elles sont volontairement prises dans trois thématiques
+#: différentes, pour donner à voir l'étendue de la base plutôt que trois
+#: variantes d'un même sujet.
+PISTES_ACCUEIL = (
+    ("Créer une SARL", "Quel est le coût de création d'une SARL au Burkina Faso ?"),
+    ("Taux de TVA", "Quel est le taux de TVA applicable au Burkina Faso ?"),
+    ("Obtenir un IFU", "Comment obtenir un numéro IFU ?"),
+)
+
+
+def accueil_ui():
+    """Écran d'accueil du chat, affiché tant qu'aucune question n'est posée.
+
+    Rendu par shinychat via `Chat(greeting=...)`, à l'intérieur de
+    `.shiny-chat-greeting`. Il disparaît de lui-même au premier message.
+
+    Les pistes portent la classe `suggestion`, reconnue nativement par
+    shinychat : un clic recopie `data-suggestion` dans la zone de saisie,
+    sans JavaScript de notre part. Le texte visible peut donc rester bref.
+    """
+    return ui.div(
+        ui.tags.img(
+            src="burkina-faso-flag-png-large.png",
+            alt="",
+            aria_hidden="true",
+            class_="gc-accueil-embleme",
+        ),
+        ui.tags.h2("Bonjour et bienvenue", class_="gc-accueil-titre"),
+        ui.tags.p(
+            "Création d'entreprise, fiscalité, marchés publics, droit du "
+            "travail : posez votre question, j'y réponds à partir des textes "
+            "officiels du Burkina Faso.",
+            class_="gc-accueil-texte",
+        ),
+        ui.div(
+            *[
+                ui.tags.button(
+                    libelle,
+                    type="button",
+                    class_="suggestion gc-piste",
+                    **{"data-suggestion": question},
+                )
+                for libelle, question in PISTES_ACCUEIL
+            ],
+            class_="gc-accueil-pistes",
+        ),
+        ui.tags.p(
+            "Ou filtrez par thématique dans le panneau de gauche.",
+            class_="gc-accueil-note",
+        ),
+        class_="gc-accueil",
+    )
 
 
 class _Boite:
@@ -623,7 +681,7 @@ def server(input: Inputs, output: Outputs, session: Session):
     # `greeting=` est le paramètre prévu pour ce cas, présent depuis 0.6 :
     # le texte s'affiche sans entrer dans l'historique du modèle ni dans les
     # exports Word/PDF, ce qui est de toute façon le comportement voulu.
-    chat = ui.Chat(id="chat", greeting=MESSAGE_ACCUEIL)
+    chat = ui.Chat(id="chat", greeting=accueil_ui())
     init_voice_dictation(
         input,
         output,
@@ -682,8 +740,19 @@ def server(input: Inputs, output: Outputs, session: Session):
         return normaliser_mode(input[MODE_INPUT_ID]() if MODE_INPUT_ID in input else None)
 
     # ── Mise à jour questions suggérées (thématiques + mode) ─────
+    #
+    # Le mode n'est écouté QUE s'il est réellement sélectionnable. Sinon
+    # (mode Coach désactivé : le sélecteur n'est pas rendu) `input.chat_mode`
+    # n'est jamais défini, et le lire lève une SilentException qui annule
+    # l'effet ENTIER — thématiques comprises. Les questions suggérées
+    # cessaient alors de suivre la thématique choisie, en déploiement
+    # uniquement, ce qui rendait le symptôme invisible en local.
+    _declencheurs = [input.thematiques]
+    if len(config.MODES) > 1:
+        _declencheurs.append(input[MODE_INPUT_ID])
+
     @reactive.effect
-    @reactive.event(input.thematiques, input[MODE_INPUT_ID])
+    @reactive.event(*_declencheurs)
     def update_questions():
         themes = list(input.thematiques()) if input.thematiques() else []
         nouvelles_questions = get_questions_suggerees(themes, mode=_mode_actif())
@@ -695,15 +764,19 @@ def server(input: Inputs, output: Outputs, session: Session):
         )
 
     # ── Notification discrète lors d'un changement de mode ───────
-    @reactive.effect
-    @reactive.event(input[f"{MODE_INPUT_ID}_changed"])
-    def _notifier_changement_mode():
-        mode = _mode_actif()
-        ui.notification_show(
-            f"Mode {MODE_LABELS[mode]} activé",
-            type="message",
-            duration=3,
-        )
+    # L'effet n'est CRÉÉ que s'il a un objet : sans sélecteur de mode,
+    # l'input n'existe pas et aucune bascule n'est possible.
+    if len(config.MODES) > 1:
+
+        @reactive.effect
+        @reactive.event(input[f"{MODE_INPUT_ID}_changed"])
+        def _notifier_changement_mode():
+            mode = _mode_actif()
+            ui.notification_show(
+                f"Mode {MODE_LABELS[mode]} activé",
+                type="message",
+                duration=3,
+            )
 
     # ── Pré-remplissage champ chat via question suggérée ─────────
     @reactive.effect
