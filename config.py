@@ -49,7 +49,7 @@ GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 GOOGLE_SHEET_ID = os.environ.get("GOOGLE_SHEET_ID")
 GOOGLE_CREDENTIALS_JSON = os.environ.get("GOOGLE_CREDENTIALS_JSON")
 
-#: Fonctionnalités désactivées proprement si leur configuration est absente.
+# Fonctionnalités désactivées proprement si leur configuration est absente.
 VOICE_ENABLED = bool(GROQ_API_KEY)
 SHEETS_ENABLED = bool(GOOGLE_SHEET_ID and GOOGLE_CREDENTIALS_JSON)
 
@@ -223,7 +223,7 @@ THEMATIQUES = {
     "Sources de financement et investissement": "finance_banque_investissement",
     "Marchés publics":                          "marche_publics",
     "Import/Export et douane":                  "commerce_douane_normalisation",
-    "Droit social et travail":                  "droit_social_travail",
+    "Droit social":                  "droit_social_travail",
     "Statistiques, études et rapports":         "statistiques_etudes_rapports",
     "Services essentiels et réseaux (eau, électricité, Internet et hydrocarbures)":
         "services_essentiels_reseaux",

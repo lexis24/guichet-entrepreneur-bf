@@ -34,11 +34,29 @@ from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
     ListFlowable, ListItem, HRFlowable, KeepTogether
 )
+from reportlab.platypus import Image as ImagePDF
 from reportlab.platypus.flowables import Flowable
 from reportlab.lib.colors import HexColor
+from reportlab.lib.utils import ImageReader
 
 # Markdown
 from markdown_it import MarkdownIt
+
+# Lien « Ouvrir en interactif » ajouté sous les graphiques du chat : il n'a
+# pas de sens dans un document exporté et n'y est pas repris.
+PREFIXE_LIEN_INTERACTIF = "#interactif-"
+
+# Largeur maximale d'un graphique dans les exports
+LARGEUR_IMAGE_EXPORT_CM = 16
+
+
+def _png_depuis_source(source: str):
+    """Octets PNG d'une image du chat (base64 ou « graphique/<id>.png »), ou None."""
+    try:
+        from outils_graphiques import png_depuis_source
+    except ImportError:
+        return None
+    return png_depuis_source(source)
 
 
 # =============================================================================
@@ -78,7 +96,7 @@ class MarkdownParser:
 
     Chaque bloc est un dict avec au moins une clé "type".
     Types supportés : heading, paragraph, bullet_list, ordered_list,
-                      blockquote, table, hr, code_block.
+                      blockquote, table, hr, code_block, image.
     """
 
     def __init__(self):
@@ -111,9 +129,19 @@ class MarkdownParser:
                 i += 3
 
             elif tok.type == "paragraph_open":
-                inline = tokens[i + 1]
-                texte  = self._inline_content(inline.children or [])
-                blocs.append({"type": "paragraph", "content": texte})
+                inline  = tokens[i + 1]
+                enfants = inline.children or []
+                # Images (graphiques du chat) : un bloc dédié chacune
+                images  = [c for c in enfants if c.type == "image"]
+                for img in images:
+                    blocs.append({"type": "image",
+                                  "src": dict(img.attrs or []).get("src", ""),
+                                  "alt": img.content})
+                texte = self._inline_content([c for c in enfants if c.type != "image"])
+                # Paragraphe vidé (image seule, lien « interactif » retiré)
+                if MarkdownParser.segments_vers_texte(texte).strip() or not (
+                        images or self._contient_lien_interactif(enfants)):
+                    blocs.append({"type": "paragraph", "content": texte})
                 i += 3
 
             elif tok.type == "bullet_list_open":
@@ -230,8 +258,11 @@ class MarkdownParser:
         bold   = False
         italic = False
         link   = None
+        ignorer = False   # texte d'un lien « Ouvrir en interactif » : sans objet
 
         for child in children:
+            if ignorer and child.type != "link_close":
+                continue
             if child.type == "strong_open":
                 bold = True
             elif child.type == "strong_close":
@@ -243,8 +274,10 @@ class MarkdownParser:
             elif child.type == "link_open":
                 attrs = dict(child.attrs or [])
                 link  = attrs.get("href", "")
+                ignorer = link.startswith(PREFIXE_LIEN_INTERACTIF)
             elif child.type == "link_close":
                 link = None
+                ignorer = False
             elif child.type in ("text", "code_inline"):
                 is_code = (child.type == "code_inline")
                 segments.append({
@@ -260,6 +293,12 @@ class MarkdownParser:
                 segments.append({"text": "\n", "bold": False, "italic": False, "link": None, "code": False})
 
         return segments
+
+    @staticmethod
+    def _contient_lien_interactif(children: list) -> bool:
+        return any(c.type == "link_open"
+                   and dict(c.attrs or []).get("href", "").startswith(PREFIXE_LIEN_INTERACTIF)
+                   for c in children)
 
     # ------------------------------------------------------------------
     # Conversion en texte brut (utilitaire)
@@ -282,7 +321,8 @@ class MarkdownParser:
                 txt = f"<b>{txt}</b>"
             if seg.get("italic"):
                 txt = f"<i>{txt}</i>"
-            if seg.get("link"):
+            # Une ancre interne (« #… ») ferait échouer ReportLab : texte simple.
+            if seg.get("link") and not seg["link"].startswith("#"):
                 url = seg["link"]
                 txt = f'<a href="{url}" color="#1A56DB"><u>{txt}</u></a>'
             parts.append(txt)
@@ -571,6 +611,17 @@ def _ajouter_bloc_message_word(doc: Document, role: str, blocs: list):
             run  = para.add_run(bloc["content"])
             run.font.name = "Courier New"
             run.font.size = Pt(9)
+
+        elif btype == "image":
+            png = _png_depuis_source(bloc["src"])
+            para = doc.add_paragraph()
+            para.alignment = align
+            if png:
+                para.add_run().add_picture(io.BytesIO(png), width=Cm(LARGEUR_IMAGE_EXPORT_CM))
+            else:
+                run = para.add_run(f"(Graphique non disponible : {bloc['alt']})")
+                run.italic = True
+                run.font.color.rgb = RGBColor(0x6B, 0x72, 0x80)
 
     # Ligne de séparation visuelle
     sep = doc.add_paragraph()
@@ -890,6 +941,20 @@ def _blocs_vers_flowables_pdf(blocs: list, styles: dict, role: str, largeur_disp
         elif btype == "code_block":
             code = bloc["content"].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             flowables.append(Paragraph(f'<font name="Courier">{code}</font>', styles["code"]))
+
+        elif btype == "image":
+            png = _png_depuis_source(bloc["src"])
+            if png:
+                largeur_px, hauteur_px = ImageReader(io.BytesIO(png)).getSize()
+                largeur = min(largeur_dispo, LARGEUR_IMAGE_EXPORT_CM * cm)
+                flowables.append(Spacer(1, 4))
+                flowables.append(ImagePDF(io.BytesIO(png), width=largeur,
+                                          height=largeur * hauteur_px / largeur_px))
+                flowables.append(Spacer(1, 4))
+            else:
+                alt = bloc["alt"].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                flowables.append(Paragraph(f"<i>(Graphique non disponible : {alt})</i>",
+                                           style_para))
 
     return flowables
 

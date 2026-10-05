@@ -100,6 +100,27 @@
         .gc-copy-btn:hover { color: #1a5276; }
         .gc-copy-btn.copie { color: #1e8449; }
 
+
+        /* ── ACTIONS SOUS UNE QUESTION (copier / modifier / réessayer) ──
+           Barre UNIQUE, superposée à la zone de messages et repositionnée
+           sous la bulle survolée (voir le contrôleur JS dans app.py).
+           Elle ne peut donc pas être emportée par le re-rendu React de
+           shinychat, et n'élargit pas la bulle bleue. */
+        .gc-user-actions {
+          position: absolute;
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          padding: 2px 4px;
+          z-index: 20;
+          background: transparent;
+        }
+        .gc-user-actions[hidden] { display: none; }
+        .gc-user-actions .gc-copy-btn:disabled {
+          opacity: 0.5;
+          cursor: default;
+        }
+
         /* Sur écran tactile, pas de survol : les actions restent visibles. */
         @media (hover: none) {
           .gc-msg-actions { opacity: 1; }
@@ -281,6 +302,9 @@
           min-height: 0;
           overflow: hidden;
           padding: 0 12px;
+          /* Repère de positionnement de la barre d'actions des questions,
+             qui est superposée à la zone de messages. */
+          position: relative;
         }
         .shiny-chat-container {
           height: 100% !important;
@@ -512,3 +536,49 @@
             font-size: 13px;
           }
         }
+
+/* ── Panneau interactif (graphiques Plotly, tableaux filtrables) ── */
+.gc-panneau {
+  position: fixed; top: 0; right: 0;
+  width: min(760px, 55vw); height: 100vh;
+  display: flex; flex-direction: column;
+  background: #f4f6f8;
+  border-left: 3px solid #1a5276;
+  box-shadow: -6px 0 18px rgba(44, 62, 80, 0.15);
+  transform: translateX(100%);
+  visibility: hidden;
+  transition: transform 0.25s ease, visibility 0.25s;
+  z-index: 1050;
+}
+.gc-panneau.ouvert { transform: translateX(0); visibility: visible; }
+.gc-panneau-entete {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 12px 16px;
+  background: #1a5276; color: #fff;
+}
+.gc-panneau-titre { font-weight: 600; font-size: 15px; }
+.gc-panneau-fermer {
+  background: transparent; color: #fff; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.6); border-radius: 4px;
+  padding: 2px 10px;
+}
+.gc-panneau-fermer:hover { background: #2e6da4; }
+.gc-panneau-corps { flex: 1; overflow-y: auto; padding: 16px; }
+.gc-panneau-aide { font-size: 12px; color: #2c3e50; opacity: 0.8; margin-top: 10px; }
+
+/* Images et liens générés dans les réponses */
+.shiny-chat-message-content img[src^="data:image/png"] {
+  max-width: 100%; height: auto; border-radius: 6px;
+}
+.shiny-chat-message-content a[href^="#interactif-"] {
+  display: inline-block; margin-top: 4px; padding: 3px 10px;
+  font-size: 13px; color: #1a5276; background: #d6eaf8;
+  border-radius: 4px; text-decoration: none;
+}
+.shiny-chat-message-content a[href^="#interactif-"]:hover {
+  background: #2e6da4; color: #fff;
+}
+
+@media (max-width: 768px) {
+  .gc-panneau { width: 100vw; }
+}

@@ -36,6 +36,11 @@ python-docx==1.2.0
 Markdown==3.10.2
 beautifulsoup4==4.15.0
 
+# ── Graphiques et tableaux (outils_graphiques.py, graphiques_interactifs.py)
+matplotlib==3.11.1
+plotly==6.9.0
+pandas==3.0.3
+
 # ── Configuration ────────────────────────────────────────────────────
 python-dotenv==1.2.2
 

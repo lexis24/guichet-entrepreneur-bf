@@ -18,7 +18,10 @@ import gspread
 from chatlas import StreamController
 from dotenv import load_dotenv
 from google.oauth2.service_account import Credentials
-from shiny import App, Inputs, Outputs, Session, reactive, render, ui
+from shiny import App, Inputs, Outputs, Session, reactive, render, req, ui
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
 
 from about_ui import about_modal_ui
 from exports import generer_pdf, generer_word
@@ -32,6 +35,15 @@ from config import DEFAULT_MODE, MODE_LABELS, THEMATIQUES, normaliser_mode
 from models import apply_mode, create_chat_model
 from mode_selector import MODE_INPUT_ID, mode_selector_ui
 from rag_pipeline import preparer_requete, resumer_reponse
+
+# ── Outils de calcul, graphiques et panneau interactif ──
+from graphiques_interactifs import (
+    URL_LOCALE_FR, construire_figure, figure_vers_html,
+    tableau_vers_dataframe, url_plotly_js,
+)
+from outils_graphiques import FiltreMarqueursStream, obtenir_png, obtenir_specification
+from outils_registre import JournalOutils, enregistrer_outils
+from prompts.outils import INSTRUCTIONS_OUTILS, REPERE_INSTRUCTIONS_OUTILS
 
 logger = logging.getLogger("guichet")
 
@@ -101,6 +113,27 @@ def _formater_sources(sources: list) -> str:
     return "\n".join(lignes)
 
 
+def _ajouter_instructions_outils(modele) -> None:
+    """Ajoute les consignes d'outils au prompt système du mode actif.
+
+    apply_mode() remet le prompt du mode à chaque question : l'ajout est donc
+    refait à chaque tour, le repère évitant tout doublon.
+    """
+    actuel = modele.system_prompt or ""
+    if REPERE_INSTRUCTIONS_OUTILS not in actuel:
+        modele.system_prompt = f"{actuel}\n\n{INSTRUCTIONS_OUTILS}"
+
+
+def _est_bloc_genere(texte: str) -> bool:
+    """Vrai si le texte contient un graphique ou un tableau issu d'un marqueur.
+
+    Un tel bloc est envoyé d'un seul tenant : découpé mot à mot, le Markdown
+    de l'image s'afficherait cassé pendant la frappe.
+    """
+    return ("](data:image/png;base64," in texte or "](graphique/" in texte
+            or "](#interactif-" in texte)
+
+
 # GOOGLE SHEETS LOGGING
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
@@ -151,10 +184,13 @@ def _numero_ligne_ajoutee(reponse_append) -> int | None:
 
 
 def save_to_sheets(themes_log: str, question: str, reponse: str, note: str = "",
-                   mode: str = "", on_row: callable = None):
+                   mode: str = "", outils: str = "", on_row: callable = None):
     """Logge un échange dans Google Sheets, en tâche de fond.
 
-    Colonnes : 1 Date | 2 Thématiques | 3 Question | 4 Réponse | 5 Note | 6 Mode.
+    Colonnes : 1 Date | 2 Thématiques | 3 Question | 4 Réponse | 5 Note |
+    6 Mode | 7 Outils (outils appelés, dans l'ordre). La réponse est
+    journalisée AVEC les marqueurs [[GRAPHIQUE:…]] et non avec les images
+    base64 (limite de 50 000 caractères par cellule).
     La colonne « Mode » est ajoutée EN FIN de ligne pour ne pas décaler la
     colonne 5 utilisée par la note de satisfaction.
 
@@ -171,7 +207,7 @@ def save_to_sheets(themes_log: str, question: str, reponse: str, note: str = "",
             sheet = _get_sheet()
             timestamp = dt.now().strftime("%Y-%m-%d %H:%M:%S")
             resultat = sheet.append_row(
-                [timestamp, themes_log, question, reponse, note, mode],
+                [timestamp, themes_log, question, reponse, note, mode, outils],
                 include_values_in_response=False,
             )
             ligne = _numero_ligne_ajoutee(resultat)
@@ -190,6 +226,9 @@ app_ui = ui.page_fillable(
 
     ui.head_content(
         ui.tags.link(rel="stylesheet", href="app.css"),
+        # plotly.js (version exacte du paquet Python) + langue française
+        ui.tags.script(src=url_plotly_js(), defer=""),
+        ui.tags.script(src=URL_LOCALE_FR, defer=""),
     ),
 
     # ── JS : toggle sidebar + handler eval_js pour indicateur de frappe ──
@@ -230,6 +269,50 @@ app_ui = ui.page_fillable(
         });
     """),
 
+    # ── JS : panneau interactif (graphiques Plotly, tableaux filtrables) ──
+    # Le clic sur un lien « #interactif-<id> » d'une réponse est intercepté
+    # en phase de CAPTURE, avant tout traitement de shinychat, puis envoyé au
+    # serveur. Aucune écriture dans l'arbre React des messages.
+    ui.tags.script("""
+    (() => {
+        const panneau = () => document.getElementById('gc-panneau-interactif');
+
+        window.gcOuvrirPanneau = () => {
+            const p = panneau();
+            if (!p) return;
+            p.classList.add('ouvert');
+            p.setAttribute('aria-hidden', 'false');
+            // Plotly recalcule sa largeur une fois le panneau visible.
+            setTimeout(() => window.dispatchEvent(new Event('resize')), 80);
+        };
+
+        window.gcFermerPanneau = () => {
+            const p = panneau();
+            if (!p) return;
+            p.classList.remove('ouvert');
+            p.setAttribute('aria-hidden', 'true');
+        };
+
+        document.addEventListener('click', (event) => {
+            const cible = event.target;
+            if (!(cible instanceof Element)) return;
+            const lien = cible.closest('a[href^="#interactif-"]');
+            if (!lien) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const id = lien.getAttribute('href').slice('#interactif-'.length);
+            if (window.Shiny && Shiny.setInputValue) {
+                Shiny.setInputValue('gc_ouvrir_interactif', {id: id, ts: Date.now()},
+                                    {priority: 'event'});
+            }
+        }, true);
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') window.gcFermerPanneau();
+        });
+    })();
+    """),
+
     # ── JS : génération (indicateur + Arrêter), copie, badge de mode ──
     # Trois comportements regroupés dans un seul contrôleur, sur le modèle
     # déjà éprouvé de mode_selector.py : observateur DÉCONNECTÉ pendant nos
@@ -253,7 +336,13 @@ app_ui = ui.page_fillable(
         const construireStop = () => {
             let bouton = document.getElementById('gc-stop-btn');
             if (bouton) return bouton;
-            const barre = barreMode();
+            // Repli sur la rangée d'outils : sans le mode Coach
+            // (COACH_ENABLED=0), `mode_selector_ui()` ne rend RIEN, donc
+            // `#gc-mode-bar` n'existe pas et le bouton n'était jamais
+            // construit — le bouton « Arrêter » restait introuvable en
+            // production. `#gc-toolbar`, lui, est rendu en toutes
+            // circonstances.
+            const barre = barreMode() || document.getElementById('gc-toolbar');
             if (!barre) return null;
             bouton = document.createElement('button');
             bouton.id = 'gc-stop-btn';
@@ -316,6 +405,130 @@ app_ui = ui.page_fillable(
             }
         };
 
+        // ── Actions sur une question de l'utilisateur ────────────────
+        // Copier / Modifier / Réessayer, à la manière du fil de Claude.
+        //
+        // ATTENTION — la barre est UNIQUE et vit HORS de la liste de
+        // messages. Une première version en greffait une par bulle : or
+        // shinychat rend ses messages avec React et re-rend la liste à
+        // CHAQUE fragment du flux. Nos barres étaient donc emportées puis
+        // reposées image par image pendant toute la génération — une
+        // boucle mutation ↔ re-rendu qui saturait le fil principal et
+        // rendait l'interface (bouton « Arrêter » compris) insensible.
+        // Ici, rien n'est écrit dans l'arbre de React : la barre est
+        // positionnée par-dessus, sous la bulle survolée.
+        const envoyer = (nom, texte) => {
+            if (!texte || !window.Shiny || !Shiny.setInputValue) return;
+            Shiny.setInputValue(nom, {text: texte, ts: Date.now()},
+                                {priority: 'event'});
+        };
+
+        const texteDe = (message) => {
+            const corps = message.querySelector('.shiny-chat-message-content') || message;
+            return (corps.innerText || '').trim();
+        };
+
+        // Bulle actuellement visée par la barre.
+        let questionVisee = null;
+        let minuterieMasquage = null;
+
+        const construireBarreQuestion = () => {
+            let barre = document.getElementById('gc-user-actions');
+            if (barre) return barre;
+            const hote = document.querySelector('.chat-messages-wrapper');
+            if (!hote) return null;
+
+            barre = document.createElement('div');
+            barre.id = 'gc-user-actions';
+            barre.className = 'gc-user-actions';
+            barre.hidden = true;
+
+            const ajouter = (libelle, titre, action) => {
+                const bouton = document.createElement('button');
+                bouton.type = 'button';
+                bouton.className = 'gc-copy-btn';
+                bouton.textContent = libelle;
+                bouton.title = titre;
+                bouton.addEventListener('click', (event) => {
+                    event.stopPropagation();
+                    if (questionVisee) action(bouton, questionVisee);
+                });
+                barre.appendChild(bouton);
+            };
+
+            ajouter('Copier', 'Copier cette question',
+                    (bouton, message) => copier(bouton, message));
+            ajouter('Modifier',
+                    'Reprendre cette question dans la zone de saisie',
+                    (bouton, message) => envoyer('gc_edit_message', texteDe(message)));
+            ajouter('Réessayer', 'Reposer cette question',
+                    (bouton, message) => {
+                        // Une génération est déjà en cours : reposer la
+                        // question maintenant mélangerait deux réponses.
+                        if (window.gcGenere) return;
+                        bouton.disabled = true;
+                        setTimeout(() => { bouton.disabled = false; }, 1500);
+                        envoyer('gc_retry_message', texteDe(message));
+                    });
+
+            barre.addEventListener('mouseenter', () => clearTimeout(minuterieMasquage));
+            barre.addEventListener('mouseleave', () => masquerBarreQuestion(200));
+            hote.appendChild(barre);
+            return barre;
+        };
+
+        const masquerBarreQuestion = (delai) => {
+            clearTimeout(minuterieMasquage);
+            minuterieMasquage = setTimeout(() => {
+                const barre = document.getElementById('gc-user-actions');
+                if (barre) barre.hidden = true;
+                questionVisee = null;
+            }, delai || 0);
+        };
+
+        const montrerBarreQuestion = (message) => {
+            const barre = construireBarreQuestion();
+            const hote = document.querySelector('.chat-messages-wrapper');
+            if (!barre || !hote) return;
+            clearTimeout(minuterieMasquage);
+            questionVisee = message;
+
+            const bulle = message.getBoundingClientRect();
+            const cadre = hote.getBoundingClientRect();
+            barre.hidden = false;
+            barre.style.top   = (bulle.bottom - cadre.top + 2) + 'px';
+            barre.style.right = Math.max(cadre.right - bulle.right, 4) + 'px';
+
+            // Bulle sortie de la zone visible (défilement) : rien à montrer.
+            if (bulle.bottom < cadre.top || bulle.top > cadre.bottom) {
+                barre.hidden = true;
+            }
+        };
+
+        // Délégation : un seul écouteur, valable pour les messages à venir.
+        // `pointerover` couvre la souris ; le `click` sert aux écrans
+        // tactiles, où il n'y a pas de survol.
+        document.addEventListener('pointerover', (event) => {
+            const cible = event.target;
+            if (!(cible instanceof Element)) return;
+            if (cible.closest('#gc-user-actions')) return;
+            const message = cible.closest('#chat .shiny-chat-user-message');
+            if (message) montrerBarreQuestion(message);
+            else if (cible.closest('#chat')) masquerBarreQuestion(200);
+        });
+
+        document.addEventListener('click', (event) => {
+            const cible = event.target;
+            if (!(cible instanceof Element)) return;
+            if (cible.closest('#gc-user-actions')) return;
+            const message = cible.closest('#chat .shiny-chat-user-message');
+            if (message) montrerBarreQuestion(message);
+            else masquerBarreQuestion(0);
+        });
+
+        // Le défilement déplacerait la barre loin de sa bulle.
+        document.addEventListener('scroll', () => masquerBarreQuestion(0), true);
+
         const equiperMessages = () => {
             // Seules les réponses portent la classe `.shiny-chat-message` ;
             // les tours utilisateur sont des `.shiny-chat-user-message` et
@@ -359,7 +572,12 @@ app_ui = ui.page_fillable(
 
         const rafraichir = () => {
             if (observateur) observateur.disconnect();
-            try { construireStop(); equiperMessages(); }
+            // `construireStop()` en premier et chaque étape isolée : une
+            // erreur d'équipement des messages ne doit jamais empêcher le
+            // bouton « Arrêter » d'exister.
+            try { construireStop(); } catch (e) { console.error(e); }
+            try { construireBarreQuestion(); } catch (e) { console.error(e); }
+            try { equiperMessages(); } catch (e) { console.error(e); }
             finally {
                 if (observateur) {
                     observateur.observe(document.body, {childList: true, subtree: true});
@@ -600,6 +818,33 @@ ui.div(
             class_="chat-column"
         ),
 
+        # ── PANNEAU INTERACTIF (graphiques Plotly, tableaux filtrables) ──
+        ui.tags.aside(
+            ui.div(
+                ui.tags.span(ui.output_text("panneau_titre", inline=True),
+                             class_="gc-panneau-titre"),
+                ui.tags.button("✕", type="button", class_="gc-panneau-fermer",
+                               onclick="gcFermerPanneau()",
+                               title="Fermer le panneau (Echap)"),
+                class_="gc-panneau-entete",
+            ),
+            ui.div(
+                ui.output_ui("panneau_graphique"),
+                ui.output_data_frame("tableau_interactif"),
+                ui.tags.p(
+                    "Astuce : faites glisser pour zoomer, double-cliquez pour "
+                    "revenir à la vue d'ensemble, cliquez sur la légende pour "
+                    "masquer une série, et utilisez l'icône appareil photo pour "
+                    "enregistrer l'image.",
+                    class_="gc-panneau-aide",
+                ),
+                class_="gc-panneau-corps",
+            ),
+            id="gc-panneau-interactif",
+            class_="gc-panneau",
+            **{"aria-hidden": "true"},
+        ),
+
         class_="main-body"
     ),
 
@@ -612,6 +857,11 @@ def server(input: Inputs, output: Outputs, session: Session):
     # Un seul client de chat : le prompt système est permuté selon le mode
     # actif, ce qui préserve l'intégralité des tours de conversation.
     chat_model = create_chat_model()
+
+    # Outils de calcul et de graphiques (function calling). Le journal est
+    # propre à la session : il liste les outils appelés à chaque tour.
+    journal_outils = JournalOutils()
+    enregistrer_outils(chat_model, journal_outils)
 
     # Mode utilisé lors du dernier échange (détection des basculements).
     dernier_mode = reactive.Value(DEFAULT_MODE)
@@ -764,6 +1014,29 @@ def server(input: Inputs, output: Outputs, session: Session):
         """
         stream_controller.cancel()
 
+    # ── Actions sur une question déjà posée ───────────────────────
+    # « Modifier » repose la question dans la zone de saisie ; l'envoi
+    # reste à la main de l'utilisateur. « Réessayer » la soumet
+    # directement, pour le cas où la requête précédente a échoué.
+    def _texte_action(charge) -> str:
+        if not isinstance(charge, dict):
+            return ""
+        return (charge.get("text") or "").strip()
+
+    @reactive.effect
+    @reactive.event(input.gc_edit_message)
+    def _modifier_question():
+        texte = _texte_action(input.gc_edit_message())
+        if texte:
+            chat.update_user_input(value=texte, focus=True, submit=False)
+
+    @reactive.effect
+    @reactive.event(input.gc_retry_message)
+    def _reessayer_question():
+        texte = _texte_action(input.gc_retry_message())
+        if texte:
+            chat.update_user_input(value=texte, submit=True)
+
     # ── Handler principal du chat ──────────────────
     @chat.on_user_submit
     async def handle(user_input: str):
@@ -800,6 +1073,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         # prompt système est simplement permuté, sans réinitialisation.
         conversation_commencee = len(chat_model.get_turns()) > 0
         apply_mode(chat_model, mode)
+        _ajouter_instructions_outils(chat_model)
         dernier_mode.set(mode)
         mode_log = MODE_LABELS[mode]
 
@@ -841,36 +1115,57 @@ def server(input: Inputs, output: Outputs, session: Session):
                     user_input,
                     config.MESSAGE_AUCUN_RESULTAT,
                     mode=mode_log,
+                    outils="",
                     on_row=derniere_ligne.set,
                 )
                 return
 
             collected_chunks = []
+            journal_outils.reinitialiser()
 
             # ATTENTION — ``append_message_stream`` exécute le générateur
             # ci-dessous en TÂCHE DE FOND (reactive.extended_task) et rend la
             # main immédiatement. Tout ce qui doit se produire APRÈS la
             # réponse complète (journalisation, historique, arrêt de
-            # l'indicateur) doit donc vivre DANS le générateur : du code placé
-            # après l'appel s'exécuterait alors que rien n'a encore été
-            # généré.
+            # l'indicateur) doit donc vivre DANS le générateur.
+            #
+            # Outils : chatlas exécute les appels d'outils à l'intérieur de
+            # stream_async() et ne restitue que le TEXTE. Les marqueurs
+            # [[GRAPHIQUE:…]] / [[TABLEAU:…]] écrits par Claude sont
+            # remplacés à la volée par le filtre (même coupés entre deux
+            # fragments). collected_chunks garde le texte BRUT, marqueurs
+            # compris, pour le journal et l'historique RAG.
             async def async_stream():
+                # Images par URL : shinychat retire les images « data: ».
+                filtre = FiltreMarqueursStream(images_en_url=True)
+                # chatlas émet « \n\n » après chaque résultat d'outil : les
+                # sauts de ligne précédant le premier texte sont écartés.
+                texte_commence = False
                 try:
                     async for chunk in await chat_model.stream_async(
                         resultat.prompt, controller=stream_controller
                     ):
                         collected_chunks.append(chunk)
+                        texte = filtre.traiter(chunk)
+                        if not texte_commence:
+                            texte = texte.lstrip()
+                        if not texte:
+                            continue
+                        texte_commence = True
+                        if _est_bloc_genere(texte):
+                            yield texte  # graphique ou tableau : d'un bloc
+                            continue
                         # Effet de frappe : restitution mot à mot.
-                        mots = chunk.split(" ")
+                        mots = texte.split(" ")
                         for i, mot in enumerate(mots):
                             yield ((" " + mot) if i > 0 else mot)
                             await asyncio.sleep(config.STREAM_WORD_DELAY)
 
+                    reste = filtre.vider()
+                    if reste:
+                        yield reste
+
                     # ── Bloc « Sources » construit côté Python ───
-                    # Établi à partir des passages RÉELLEMENT transmis au
-                    # modèle : il ne peut être ni oublié ni inventé par la
-                    # génération. Émis dans le même message pour que la
-                    # copie et les exports l'embarquent.
                     bloc_sources = _formater_sources(resultat.sources)
                     if bloc_sources and collected_chunks:
                         yield "\n\n---\n\n" + bloc_sources
@@ -887,16 +1182,14 @@ def server(input: Inputs, output: Outputs, session: Session):
                     # qu'il arrive : fin normale, erreur ou interruption.
                     await _basculer_generation(False)
 
-                    full_response = "".join(collected_chunks)
-                    if full_response.strip():
-                        # Journalisation : UNE SEULE écriture.
-                        # (auparavant save_to_sheets() ET _save_store()
-                        # écrivaient chacun une ligne.)
+                    full_response = "".join(collected_chunks).strip()
+                    if full_response:
                         save_to_sheets(
                             themes_log,
                             user_input,
                             full_response,
                             mode=mode_log,
+                            outils=journal_outils.resume(),
                             on_row=derniere_ligne.set,
                         )
                         _memoriser_echange(user_input, full_response)
@@ -930,6 +1223,61 @@ def server(input: Inputs, output: Outputs, session: Session):
             historique_rag.set(courant[-config.HISTORY_MAX_EXCHANGES :])
 
         threading.Thread(target=_travail, daemon=True).start()
+
+    # ── Panneau interactif ────────────────────────────────────────
+    # Élément affiché : {"id": ..., "spec": ...}. La spécification est lue
+    # dans le registre de outils_graphiques (conservée 1 heure).
+    element_interactif = reactive.Value(None)
+
+    @reactive.effect
+    @reactive.event(input.gc_ouvrir_interactif)
+    async def _ouvrir_element_interactif():
+        charge = input.gc_ouvrir_interactif()
+        identifiant = charge.get("id", "") if isinstance(charge, dict) else ""
+        if not re.fullmatch(r"[0-9a-f]{12}", identifiant):
+            return
+        spec = obtenir_specification(identifiant)
+        if spec is None:
+            ui.notification_show(
+                "Ce graphique a expiré (conservé 1 heure). Reposez la question "
+                "pour le régénérer.",
+                type="warning",
+                duration=6,
+            )
+            return
+        element_interactif.set({"id": identifiant, "spec": spec})
+        await session.send_custom_message(
+            "eval_js", {"code": "window.gcOuvrirPanneau && gcOuvrirPanneau();"}
+        )
+
+    @render.text
+    def panneau_titre():
+        element = element_interactif.get()
+        return element["spec"].get("titre", "") if element else ""
+
+    @render.ui
+    def panneau_graphique():
+        element = element_interactif.get()
+        if element is None or element["spec"]["type"] == "tableau":
+            return None
+        try:
+            figure = construire_figure(element["spec"])
+        except Exception:
+            logger.exception("Échec du rendu Plotly")
+            return ui.tags.p("Impossible d'afficher ce graphique.",
+                             class_="gc-panneau-aide")
+        return ui.HTML(figure_vers_html(figure, f"gc-plotly-{element['id']}"))
+
+    @render.data_frame
+    def tableau_interactif():
+        element = element_interactif.get()
+        req(element is not None and element["spec"]["type"] == "tableau")
+        return render.DataGrid(
+            tableau_vers_dataframe(element["spec"]),
+            filters=True,
+            width="100%",
+            height="440px",
+        )
 
     # ── Note de satisfaction ──────────────────────────────────────
     @reactive.effect
@@ -1156,6 +1504,11 @@ def server(input: Inputs, output: Outputs, session: Session):
         ui.update_selectize("question_suggeree", selected="", session=session)
         ui.update_radio_buttons("note_satisfaction", selected=None, session=session)
 
+        journal_outils.reinitialiser()
+        element_interactif.set(None)
+        await session.send_custom_message(
+            "eval_js", {"code": "window.gcFermerPanneau && gcFermerPanneau();"}
+        )
         await chat.append_message(MESSAGE_ACCUEIL)
         await _basculer_generation(False)
 
@@ -1163,3 +1516,22 @@ def server(input: Inputs, output: Outputs, session: Session):
 
 
 app = App(app_ui, server, static_assets={"": str(Path(__file__).parent / "www")})
+
+
+# ── Images des graphiques affichés dans le chat ──────────────────────
+# shinychat retire l'attribut src des images « data: » : les graphiques sont
+# donc servis par URL, à partir du registre de outils_graphiques (conservés
+# 1 heure). L'identifiant, aléatoire, n'est connu que de la session qui l'a
+# produit.
+async def _servir_graphique(requete: Request) -> Response:
+    identifiant = requete.path_params.get("identifiant", "")
+    png = obtenir_png(identifiant) if re.fullmatch(r"[0-9a-f]{12}", identifiant) else None
+    if png is None:
+        return Response(status_code=404)
+    return Response(png, media_type="image/png",
+                    headers={"Cache-Control": "private, max-age=3600"})
+
+
+app.starlette_app.router.routes.insert(
+    0, Route("/graphique/{identifiant}.png", _servir_graphique, methods=["GET"])
+)
