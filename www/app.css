@@ -651,23 +651,69 @@
 
 /* B4. Note en étoiles, affichée après chaque réponse. */
 .rating-bar[hidden] { display: none; }
-.gc-etoiles { display: inline-flex; gap: 2px; }
+.gc-etoiles { display: inline-flex; gap: 5px; }
+/* Boutons chiffrés, même famille visuelle que .export-btn : fond
+   transparent, bordure et texte #1a5276, remplis à la sélection. */
 .gc-etoile {
-  background: none; border: none; padding: 0 2px; cursor: pointer;
-  font-size: 22px; line-height: 1; color: #cfd8dc;
-  transition: color 0.12s, transform 0.12s;
+  min-width: 30px;
+  background-color: transparent;
+  border: 1px solid #1a5276;
+  border-radius: 6px;
+  color: #1a5276;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
 }
-.gc-etoile.active { color: #f1c40f; }
-.gc-etoile:hover { transform: scale(1.12); }
-.gc-etoiles:hover .gc-etoile { color: #f7dc6f; }
-.gc-etoiles .gc-etoile:hover ~ .gc-etoile { color: #cfd8dc; }
-.gc-note-merci { font-size: 12px; color: #1e8449; font-weight: 600; }
+.gc-etoile:hover { background-color: #eaf0f6; }
+.gc-etoile.active { background-color: #1a5276; color: #ffffff; }
+.gc-note-merci { font-size: 12px; color: #1a5276; font-weight: 600; white-space: nowrap; }
 
-/* B5. En-tête : titre court et menu « Exporter » réservés au mobile. */
+/* B5. En-tête : titre court réservé au mobile ; bouton « Exporter » et son
+   menu Word / PDF sur toutes les largeurs. Le bouton reprend exactement le
+   style de .export-btn (bordure et texte #1a5276, rempli au survol) et le
+   menu celui des autres surfaces blanches de l'application. */
 .header-title-court { display: none; }
 .export-bar { position: relative; }
-.export-menu { display: flex; gap: 6px; }
-.export-toggle { display: none; }
+.export-toggle {
+  background-color: transparent;
+  border: 1px solid #1a5276;
+  border-radius: 6px;
+  color: #1a5276;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s, color 0.15s;
+}
+.export-toggle:hover,
+.export-bar.ouvert .export-toggle { background-color: #1a5276; color: #ffffff; }
+.export-menu {
+  display: none;
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 300;
+  flex-direction: column; gap: 2px; min-width: 160px; padding: 4px;
+  background-color: #ffffff;
+  border: 1px solid #dde1e7;
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(44, 62, 80, 0.18);
+}
+.export-bar.ouvert .export-menu { display: flex; }
+/* Dans le menu, les deux liens sont des rangées sobres : la bordure et le
+   remplissage de .export-btn feraient deux boutons dans un bouton. */
+.export-menu .export-btn {
+  border: none;
+  border-radius: 6px;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 10px;
+}
+.export-menu .export-btn:hover,
+.export-menu .export-btn:focus { background-color: #eaf0f6; color: #1a5276; }
 
 @media (max-width: 768px) {
   /* B1. Avatar réduit : la réponse gagne en largeur. */
@@ -694,26 +740,15 @@
   .rating-bar { padding: 2px 10px; }
   .rating-inner { gap: 8px; flex-wrap: nowrap; }
   .rating-label { font-size: 12px; }
-  .gc-etoile { font-size: 24px; padding: 2px 3px; }
+  .gc-etoile { min-width: 36px; padding: 6px 10px; font-size: 13px; }
+  .rating-inner { flex-wrap: wrap; row-gap: 4px; }
   .gc-toolbar:not(:has(> :not([hidden]))) { display: none; }
 
-  /* B5. Titre court et un seul bouton d'export. */
+  /* B5. Titre court ; bouton d'export plus large pour le doigt. */
   .header-title-long { display: none; }
   .header-title-court { display: inline; }
   .header-title { font-size: 15px; }
-  .export-toggle {
-    display: inline-block;
-    background: transparent; border: 1px solid #1a5276; border-radius: 6px;
-    color: #1a5276; font-size: 12px; font-weight: 600; padding: 5px 10px;
-    white-space: nowrap;
-  }
-  .export-menu {
-    display: none;
-    position: absolute; top: calc(100% + 6px); right: 0; z-index: 300;
-    flex-direction: column; gap: 6px; min-width: 140px; padding: 8px;
-    background: #fff; border: 1px solid #dde1e7; border-radius: 8px;
-    box-shadow: 0 6px 18px rgba(44, 62, 80, 0.18);
-  }
-  .export-bar.ouvert .export-menu { display: flex; }
-  .export-menu .export-btn { font-size: 13px; padding: 8px 10px; text-align: left; }
+  .export-toggle { font-size: 12px; padding: 6px 10px; }
+  .export-menu { min-width: 170px; }
+  .export-menu .export-btn { padding: 10px 12px; }
 }

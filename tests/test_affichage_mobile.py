@@ -93,6 +93,20 @@ def test_tableau_mobile_formate_et_echappe():
     assert "Source : CGI 2025" in html
 
 # ── B4, B5, C1, C2. Interface ───────────────────────────────────────
+def test_feuille_de_style_versionnee(client):
+    """Sans suffixe, le navigateur gardait l'ancienne app.css après un
+    déploiement : nouveau HTML, ancien style (deux titres superposés)."""
+    import re as _re
+
+    from app import url_statique
+
+    page = client.get("/").text
+    lien = _re.search(r'href="(app\.css\?v=\d+)"', page)
+    assert lien, "la feuille de style doit porter un suffixe de version"
+    assert client.get("/" + lien.group(1)).status_code == 200
+    assert url_statique("fichier-inexistant.css") == "fichier-inexistant.css"
+
+
 def test_interface_mobile_et_notation(client):
     page = client.get("/").text
     assert 'placeholder="Posez votre question…"' in page
@@ -101,3 +115,6 @@ def test_interface_mobile_et_notation(client):
     assert 'type="radio"' not in barre and 'value="0"' not in barre   # plus de « 0 » coché
     assert 'class="export-toggle"' in page
     assert 'class="header-title-court"' in page
+    # Un seul bouton d'export : les libellés Word / PDF vivent dans son menu.
+    assert page.count('class="export-menu"') == 1
+    assert "Word (.docx)" in page and "PDF (.pdf)" in page

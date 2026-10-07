@@ -77,6 +77,26 @@ MESSAGE_ACCUEIL = (
 PLACEHOLDER_CAS_PRATIQUE = "Choisissez un calcul à essayer…"
 
 
+def url_statique(nom: str) -> str:
+    """URL d'un fichier de www/, suffixée par sa date de modification.
+
+    Les fichiers statiques sont servis SANS en-tête « Cache-Control » : le
+    navigateur applique alors sa propre durée de conservation, souvent
+    plusieurs heures. Après un déploiement, la page arrivait donc avec le
+    nouveau HTML et l'ANCIENNE feuille de style — d'où les deux titres
+    superposés et les boutons d'export non mis en forme.
+
+    Le suffixe change dès que le fichier change : le navigateur retélécharge
+    la nouvelle version, et seulement dans ce cas.
+    """
+    chemin = Path(__file__).resolve().parent / "www" / nom
+    try:
+        version = int(chemin.stat().st_mtime)
+    except OSError:  # pragma: no cover - fichier absent : pas de suffixe
+        return nom
+    return f"{nom}?v={version}"
+
+
 class _Boite:
     """Conteneur d'état de session, écrivable depuis un thread de fond.
 
@@ -230,7 +250,7 @@ def save_to_sheets(themes_log: str, question: str, reponse: str, note: str = "",
 app_ui = ui.page_fillable(
 
     ui.head_content(
-        ui.tags.link(rel="stylesheet", href="app.css"),
+        ui.tags.link(rel="stylesheet", href=url_statique("app.css")),
         # plotly.js n'est PLUS chargé avec la page : voir gcChargerPlotly()
         # dans le script du panneau interactif.
     ),
@@ -262,12 +282,18 @@ app_ui = ui.page_fillable(
             const ouvert = barre.classList.toggle('ouvert');
             barre.querySelector('.export-toggle').setAttribute('aria-expanded', String(ouvert));
         }
-        document.addEventListener('click', function(event) {
+        function gcFermerExport() {
             const barre = document.getElementById('gc-export-bar');
             if (!barre || !barre.classList.contains('ouvert')) return;
-            if (event.target.closest('.export-toggle')) return;
             barre.classList.remove('ouvert');
             barre.querySelector('.export-toggle').setAttribute('aria-expanded', 'false');
+        }
+        document.addEventListener('click', function(event) {
+            if (event.target.closest('.export-toggle')) return;
+            gcFermerExport();
+        });
+        document.addEventListener('keydown', function(event) {
+            if (event.key === 'Escape') gcFermerExport();
         });
 
         // Fermer la sidebar par défaut sur mobile au chargement
@@ -551,7 +577,8 @@ app_ui = ui.page_fillable(
                 etoile.classList.toggle('active', n <= note);
                 etoile.setAttribute('aria-pressed', String(n === note));
             });
-            barre.querySelector('.gc-note-merci').textContent = note ? 'Merci !' : '';
+            barre.querySelector('.gc-note-merci').textContent =
+                note ? `Merci ! Votre note : ${note}/5` : '';
         };
 
         window.gcNote = {
@@ -888,9 +915,10 @@ app_ui = ui.page_fillable(
             class_="header-inner"
         ),
 
-        # Boutons export (droite). Sur ordinateur : les deux boutons côte à
-        # côte. Sur mobile : un seul bouton « Exporter » qui déroule le choix
-        # Word / PDF (voir gcBasculerExport et app.css).
+        # Export (droite) : un seul bouton « Exporter », sur mobile comme sur
+        # ordinateur, qui déroule le choix Word / PDF (voir gcBasculerExport
+        # et app.css). Deux boutons permanents encombraient l'en-tête et
+        # privaient le bouton « Exporter » de toute utilité.
         ui.div(
             ui.tags.button(
                 "⬇ Exporter",
@@ -900,9 +928,10 @@ app_ui = ui.page_fillable(
                 **{"aria-haspopup": "true", "aria-expanded": "false"},
             ),
             ui.div(
-                ui.download_button(id="export_word", label="⬇ DOCX", class_="export-btn"),
-                ui.download_button(id="export_pdf", label="⬇ PDF", class_="export-btn"),
+                ui.download_button(id="export_word", label="Word (.docx)", class_="export-btn"),
+                ui.download_button(id="export_pdf", label="PDF (.pdf)", class_="export-btn"),
                 class_="export-menu",
+                role="menu",
             ),
             id="gc-export-bar",
             class_="export-bar"
@@ -1079,11 +1108,14 @@ ui.div(
             # la barre occupait le bas de l'écran en permanence.
             ui.div(
                 ui.div(
-                    ui.tags.span("Cette réponse vous a-t-elle aidé ?", class_="rating-label"),
+                    ui.tags.span("⭐ Notez cette réponse :", class_="rating-label"),
                     ui.div(
                         *[
+                            # Boutons chiffrés, au même style que les autres
+                            # boutons de l'application : des étoiles seules
+                            # ne disaient pas quelle note on donnait.
                             ui.tags.button(
-                                "★",
+                                str(n),
                                 type="button",
                                 class_="gc-etoile",
                                 title=f"{n} sur 5",
@@ -1816,6 +1848,11 @@ def server(input: Inputs, output: Outputs, session: Session):
     # plusieurs secondes sur une longue conversation : elle est déportée
     # dans un thread pour ne pas figer la boucle d'événements, et une
     # notification discrète évite les clics répétés.
+    # suspend_when_hidden=False : sur mobile, les deux liens vivent dans le
+    # menu « Exporter », masqué par défaut. Shiny ne prépare pas un lien
+    # caché : il restait vide et désactivé jusqu'à l'ouverture du menu, puis
+    # un aller-retour serveur. Touché trop vite en 4G, il ne faisait rien.
+    @output(suspend_when_hidden=False)
     @render.download(filename=f"HakiliLab_Conversation_{datetime.now():%Y-%m-%d}.docx")
     async def export_word():
         ui.notification_show(
@@ -1824,6 +1861,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         yield await asyncio.to_thread(generer_word, chat.messages())
 
     #  EXPORT PDF
+    @output(suspend_when_hidden=False)
     @render.download(filename=f"HakiliLab_Conversation_{datetime.now():%Y-%m-%d}.pdf")
     async def export_pdf():
         ui.notification_show(
