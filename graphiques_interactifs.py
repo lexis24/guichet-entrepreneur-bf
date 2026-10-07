@@ -21,9 +21,13 @@ par l'interface.
 from __future__ import annotations
 
 import html
+import json
+import re
+from pathlib import Path
 from typing import Optional
 
 import plotly.graph_objects as go
+import plotly.io as pio
 from plotly.offline import get_plotlyjs_version
 
 from outils_graphiques import (
@@ -34,6 +38,7 @@ from outils_graphiques import (
     COULEUR_TEXTE,
     ESPACE,
     PALETTE_SERIES,
+    formater_nombre,
     formater_valeur,
     obtenir_specification,
 )
@@ -49,7 +54,7 @@ FORMATS = {"FCFA": (",.0f", f"{ESPACE}FCFA"), "%": (",.1f", f"{ESPACE}%"),
 CONFIG_PLOTLY = {
     "displaylogo": False,
     "responsive": True,
-    "locale": "fr",  # nécessite le script de langue URL_LOCALE_FR (voir app.py)
+    "locale": "fr",  # nécessite le script de langue URL_LOCALE_FR
     "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d"],
     "toImageButtonOptions": {
         "format": "png",
@@ -58,12 +63,27 @@ CONFIG_PLOTLY = {
     },
 }
 
-URL_LOCALE_FR = "https://cdn.plot.ly/plotly-locale-fr-latest.js"
+# plotly.js est servi par l'application elle-même (www/plotly/), dans sa
+# version « basic » : barres, courbes et camemberts, soit tout ce que le
+# chatbot produit, pour 1,1 Mo au lieu de 4,9 Mo (0,37 Mo compressé au lieu
+# de 1,5 Mo). Il n'est chargé qu'à l'ouverture du premier graphique
+# interactif (voir app.py) : sur mobile, le télécharger avec la page
+# retardait tout l'affichage, et le panneau restait vide quand le
+# téléchargement n'était pas fini ou échouait.
+#
+# Les noms de fichiers portent la version du paquet Python, pour que les
+# figures et le moteur de rendu restent synchrones (test dédié) et que le
+# navigateur puisse les garder en cache indéfiniment.
+VERSION_PLOTLY_JS = get_plotlyjs_version()
+DOSSIER_PLOTLY_JS = Path(__file__).resolve().parent / "www" / "plotly"
+FICHIER_PLOTLY_JS = f"plotly-basic-{VERSION_PLOTLY_JS}.min.js"
+FICHIER_LOCALE_FR = f"plotly-locale-fr-{VERSION_PLOTLY_JS}.js"
+URL_LOCALE_FR = f"plotly/{FICHIER_LOCALE_FR}"
 
 
 def url_plotly_js() -> str:
-    """URL CDN de plotly.js, dans la version exacte embarquée par le paquet Python."""
-    return f"https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js"
+    """URL (relative à l'application) de plotly.js, version du paquet Python."""
+    return f"plotly/{FICHIER_PLOTLY_JS}"
 
 
 def _couleur(i: int) -> str:
@@ -192,10 +212,62 @@ def figure_depuis_identifiant(identifiant: str) -> Optional[go.Figure]:
 
 
 def figure_vers_html(fig: go.Figure, div_id: str) -> str:
-    """Fragment HTML de la figure, SANS plotly.js : le script est chargé une
-    seule fois dans l'en-tête de la page (voir app.py, étape 4)."""
-    return fig.to_html(include_plotlyjs=False, full_html=False,
-                       config=CONFIG_PLOTLY, div_id=div_id)
+    """Fragment HTML de la figure, SANS plotly.js.
+
+    Le dessin est confié à ``window.gcAfficherFigure`` (app.py), qui charge
+    plotly.js à la première utilisation, affiche « Chargement… » en attendant,
+    propose « Réessayer » en cas d'échec et adapte la figure aux écrans
+    tactiles. Appeler ``Plotly.newPlot`` directement, comme le fait
+    ``fig.to_html``, laissait le panneau vide si plotly.js n'était pas prêt.
+    """
+    figure = json.loads(pio.to_json(fig, validate=False))
+    figure["config"] = CONFIG_PLOTLY
+    # « </ » fermerait la balise <script> (titres en <b>…</b>) : on l'échappe,
+    # ce qui reste du JSON valide.
+    charge = json.dumps(figure, ensure_ascii=False).replace("</", "<\\/")
+    ident = json.dumps(div_id)
+    return (f'<div id="{html.escape(div_id)}" class="gc-plotly"></div>'
+            f"<script>window.gcAfficherFigure && window.gcAfficherFigure({ident}, {charge});"
+            f"</script>")
+
+
+_TEXTE_CHIFFRE = re.compile(r"[\s  \d.,+\-−%()]*(FCFA|F|%)?[\s  %]*")
+
+
+def tableau_vers_html(spec: dict) -> str:
+    """Tableau HTML lisible sur mobile : montants formatés (15 000 000),
+    première colonne figée, défilement horizontal pour le reste.
+
+    Sur ordinateur, le tableau filtrable (DataGrid) est affiché à la place :
+    ses filtres par colonne sont inutilisables sur un petit écran.
+    """
+    montants = set(spec.get("colonnes_montants", []))
+
+    def _cellule(valeur, i: int) -> str:
+        if isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
+            texte = formater_nombre(round(valeur) if i in montants else valeur,
+                                    0 if i in montants else None)
+            return f'<td class="gc-num">{html.escape(texte)}</td>'
+        texte = str(valeur)
+        # Valeur chiffrée déjà mise en forme (« 20,00 % », « 1 250 FCFA ») :
+        # jamais coupée sur deux lignes.
+        if len(texte) <= 24 and _TEXTE_CHIFFRE.fullmatch(texte.strip()) and any(
+                c.isdigit() for c in texte):
+            return f'<td class="gc-num-texte">{html.escape(texte)}</td>'
+        return f"<td>{html.escape(texte)}</td>"
+
+    entetes = "".join(
+        f"<th>{html.escape(str(c))}{' (FCFA)' if i in montants else ''}</th>"
+        for i, c in enumerate(spec["colonnes"]))
+    corps = "".join(
+        "<tr>" + "".join(_cellule(v, i) for i, v in enumerate(ligne)) + "</tr>"
+        for ligne in spec["lignes"])
+    source = spec.get("source_donnees")
+    note = (f'<p class="gc-tableau-source">Source : {html.escape(source)}</p>'
+            if source else "")
+    return (f'<div class="gc-tableau-mobile"><div class="gc-tableau-defilement">'
+            f"<table><thead><tr>{entetes}</tr></thead><tbody>{corps}</tbody></table>"
+            f"</div>{note}</div>")
 
 
 def tableau_vers_dataframe(spec: dict):
@@ -237,8 +309,10 @@ if __name__ == "__main__":
     morceaux = [figure_vers_html(figure_depuis_identifiant(i), f"graph-{i}") for i in ids]
     page = (
         "<!doctype html><html><head><meta charset='utf-8'>"
-        f"<script src='{url_plotly_js()}'></script>"
-        f"<script src='{URL_LOCALE_FR}'></script>"
+        f"<script src='www/{url_plotly_js()}'></script>"
+        f"<script src='www/{URL_LOCALE_FR}'></script>"
+        "<script>window.gcAfficherFigure = (id, f) => "
+        "Plotly.newPlot(id, f.data, f.layout, f.config);</script>"
         f"</head><body style='background:{COULEUR_FOND};max-width:900px;margin:auto'>"
         + "".join(morceaux) + "</body></html>"
     )

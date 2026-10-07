@@ -3,6 +3,7 @@
 #################################################################################################
 
 import asyncio
+import gzip
 import json
 import logging
 import os
@@ -38,8 +39,9 @@ from rag_pipeline import preparer_requete, resumer_reponse
 
 # ── Outils de calcul, graphiques et panneau interactif ──
 from graphiques_interactifs import (
+    DOSSIER_PLOTLY_JS, FICHIER_LOCALE_FR, FICHIER_PLOTLY_JS,
     URL_LOCALE_FR, construire_figure, figure_vers_html,
-    tableau_vers_dataframe, url_plotly_js,
+    tableau_vers_dataframe, tableau_vers_html, url_plotly_js,
 )
 from outils_graphiques import FiltreMarqueursStream, obtenir_png, obtenir_specification
 from outils_registre import JournalOutils, enregistrer_outils
@@ -229,9 +231,8 @@ app_ui = ui.page_fillable(
 
     ui.head_content(
         ui.tags.link(rel="stylesheet", href="app.css"),
-        # plotly.js (version exacte du paquet Python) + langue française
-        ui.tags.script(src=url_plotly_js(), defer=""),
-        ui.tags.script(src=URL_LOCALE_FR, defer=""),
+        # plotly.js n'est PLUS chargé avec la page : voir gcChargerPlotly()
+        # dans le script du panneau interactif.
     ),
 
     # ── JS : toggle sidebar + handler eval_js pour indicateur de frappe ──
@@ -252,6 +253,22 @@ app_ui = ui.page_fillable(
                 icon.textContent = '☰';
             }
         }
+
+        // Menu « Exporter » (mobile) : ouvre / ferme le choix Word / PDF.
+        // Un toucher ailleurs ou le choix d'un format le referme.
+        function gcBasculerExport(event) {
+            event.stopPropagation();
+            const barre = document.getElementById('gc-export-bar');
+            const ouvert = barre.classList.toggle('ouvert');
+            barre.querySelector('.export-toggle').setAttribute('aria-expanded', String(ouvert));
+        }
+        document.addEventListener('click', function(event) {
+            const barre = document.getElementById('gc-export-bar');
+            if (!barre || !barre.classList.contains('ouvert')) return;
+            if (event.target.closest('.export-toggle')) return;
+            barre.classList.remove('ouvert');
+            barre.querySelector('.export-toggle').setAttribute('aria-expanded', 'false');
+        });
 
         // Fermer la sidebar par défaut sur mobile au chargement
         document.addEventListener('DOMContentLoaded', function() {
@@ -276,13 +293,18 @@ app_ui = ui.page_fillable(
     # Le clic sur un lien « #interactif-<id> » d'une réponse est intercepté
     # en phase de CAPTURE, avant tout traitement de shinychat, puis envoyé au
     # serveur. Aucune écriture dans l'arbre React des messages.
+    ui.tags.script(
+        f"window.GC_URL_PLOTLY = {json.dumps(url_plotly_js())};"
+        f"window.GC_URL_LOCALE_FR = {json.dumps(URL_LOCALE_FR)};"
+    ),
     ui.tags.script("""
     (() => {
         const panneau = () => document.getElementById('gc-panneau-interactif');
 
-        window.gcOuvrirPanneau = () => {
+        window.gcOuvrirPanneau = (type) => {
             const p = panneau();
             if (!p) return;
+            p.classList.toggle('gc-panneau-tableau', type === 'tableau');
             p.classList.add('ouvert');
             p.setAttribute('aria-hidden', 'false');
             // Plotly recalcule sa largeur une fois le panneau visible.
@@ -296,44 +318,168 @@ app_ui = ui.page_fillable(
             p.setAttribute('aria-hidden', 'true');
         };
 
-        const lienInteractif = (event) => {
+        // Élément qui ouvre le panneau : le lien « Ouvrir en interactif » /
+        // « Ouvrir le tableau filtrable », ou l'image du graphique elle-même
+        // (on touche le graphique pour l'agrandir). Renvoie son identifiant.
+        const cibleInteractive = (event) => {
             const cible = event.target;
             if (!(cible instanceof Element)) return null;
-            return cible.closest('a[href^="#interactif-"]');
+            const lien = cible.closest('a[href^="#interactif-"]');
+            if (lien) return lien.getAttribute('href').slice('#interactif-'.length);
+            const image = cible.closest('.shiny-chat-message-content img[src^="graphique/"]');
+            if (image) {
+                const m = /graphique\\/([0-9a-f]{12})\\.png/.exec(image.getAttribute('src'));
+                if (m) return m[1];
+            }
+            return null;
         };
 
-        const ouvrirDepuisLien = (lien) => {
-            const id = lien.getAttribute('href').slice('#interactif-'.length);
+        const ouvrirElement = (id) => {
             if (window.Shiny && Shiny.setInputValue) {
                 Shiny.setInputValue('gc_ouvrir_interactif', {id: id, ts: Date.now()},
                                     {priority: 'event'});
             }
         };
 
-        // Ouverture dès l'APPUI, pas au clic. Pendant que la réponse
-        // s'écrit encore sous le graphique, le chat défile vers le bas : le
-        // lien glisse entre l'appui et le relâchement, et le navigateur
-        // n'émet alors aucun « click » (appui et relâchement sur deux
-        // éléments différents). L'utilisateur devait recliquer, parfois
-        // plusieurs fois.
+        // Pendant que la réponse s'écrit encore sous le graphique, le chat
+        // défile vers le bas : la cible glisse entre l'appui et le
+        // relâchement, et le navigateur n'émet alors aucun « click » (appui
+        // et relâchement sur deux éléments différents). On décide donc sur
+        // l'appui lui-même :
+        //   - souris : ouverture dès l'appui ;
+        //   - doigt ou stylet : ouverture au relâchement, si le DOIGT n'a
+        //     pas bougé (un glissement est un défilement, pas un toucher).
+        //     Le défilement automatique du contenu, lui, ne compte pas.
+        let toucher = null;
+
         document.addEventListener('pointerdown', (event) => {
             if (event.button !== 0) return;
-            const lien = lienInteractif(event);
-            if (!lien) return;
-            event.preventDefault();
-            ouvrirDepuisLien(lien);
+            const id = cibleInteractive(event);
+            if (!id) { toucher = null; return; }
+            if (event.pointerType === 'mouse') {
+                event.preventDefault();
+                ouvrirElement(id);
+                return;
+            }
+            toucher = {id: id, pointeur: event.pointerId, x: event.clientX,
+                       y: event.clientY, debut: Date.now()};
         }, true);
+
+        document.addEventListener('pointerup', (event) => {
+            if (!toucher || event.pointerId !== toucher.pointeur) return;
+            const t = toucher;
+            toucher = null;
+            const deplacement = Math.hypot(event.clientX - t.x, event.clientY - t.y);
+            if (deplacement < 12 && Date.now() - t.debut < 800) ouvrirElement(t.id);
+        }, true);
+
+        document.addEventListener('pointercancel', () => { toucher = null; }, true);
 
         // Le « click » ne sert plus qu'à bloquer la navigation vers
         // « #interactif-… », et à l'activation au clavier (Entrée sur le
         // lien : event.detail vaut 0, aucun pointerdown n'a eu lieu).
         document.addEventListener('click', (event) => {
-            const lien = lienInteractif(event);
-            if (!lien) return;
+            const id = cibleInteractive(event);
+            if (!id) return;
             event.preventDefault();
             event.stopPropagation();
-            if (event.detail === 0) ouvrirDepuisLien(lien);
+            if (event.detail === 0) ouvrirElement(id);
         }, true);
+
+        // ── Chargement de plotly.js à la demande ─────────────────────
+        // Servi par l'application (version « basic », 0,37 Mo compressé),
+        // téléchargé une seule fois : au premier graphique interactif ouvert,
+        // ou en avance dès qu'une réponse contient un graphique.
+        let chargementPlotly = null;
+
+        const chargerScript = (url, delai) => new Promise((resoudre, rejeter) => {
+            const s = document.createElement('script');
+            const minuterie = setTimeout(() => { s.remove(); rejeter(new Error('délai')); }, delai);
+            s.src = url;
+            s.async = true;
+            s.onload = () => { clearTimeout(minuterie); resoudre(); };
+            s.onerror = () => { clearTimeout(minuterie); s.remove(); rejeter(new Error('échec')); };
+            document.head.appendChild(s);
+        });
+
+        window.gcChargerPlotly = () => {
+            if (window.Plotly) return Promise.resolve();
+            if (!chargementPlotly) {
+                chargementPlotly = chargerScript(GC_URL_PLOTLY, 60000)
+                    .then(() => chargerScript(GC_URL_LOCALE_FR, 20000).catch(() => {}))
+                    .catch((e) => { chargementPlotly = null; throw e; });
+            }
+            return chargementPlotly;
+        };
+
+        // Préchargement discret dès qu'un graphique apparaît dans le chat :
+        // le panneau s'ouvre alors sans attente.
+        const prechargerSiGraphique = () => {
+            if (window.Plotly || chargementPlotly) return;
+            if (document.querySelector('#chat a[href^="#interactif-"], #chat img[src^="graphique/"]')) {
+                window.gcChargerPlotly().catch(() => {});
+            }
+        };
+        setInterval(prechargerSiGraphique, 3000);
+
+        const ecranTactileEtroit = () => window.matchMedia('(max-width: 768px)').matches;
+
+        // Adapte la figure à un petit écran tactile : pas de zoom par
+        // glissement (il bloquait le défilement), montants abrégés sur l'axe
+        // (« 15 M » au lieu de « 16 000 000 FCFA », qui prenait la moitié de
+        // la largeur), légende sous le graphique, marges réduites.
+        const adapterAuMobile = (figure) => {
+            const layout = figure.layout || (figure.layout = {});
+            const config = figure.config || (figure.config = {});
+            layout.dragmode = false;
+            layout.height = 400;
+            layout.margin = {l: 52, r: 12, t: 48, b: 96};
+            if (layout.title && layout.title.font) layout.title.font.size = 14;
+            ['xaxis', 'yaxis'].forEach((nom) => {
+                const axe = layout[nom];
+                if (axe && typeof axe.ticksuffix === 'string' && axe.ticksuffix.indexOf('FCFA') !== -1) {
+                    axe.tickformat = '~s';
+                    axe.ticksuffix = '';
+                    axe.title = {text: 'FCFA', standoff: 4};
+                }
+                if (axe) axe.automargin = true;
+            });
+            const camembert = (figure.data || []).some((t) => t.type === 'pie');
+            if (camembert) {
+                layout.legend = {orientation: 'h', x: 0, y: -0.08, yanchor: 'top'};
+                layout.height = 460;
+            }
+            config.scrollZoom = false;
+            config.modeBarButtons = [['toImage']];
+            return figure;
+        };
+
+        const figures = {};
+
+        window.gcAfficherFigure = (id, figure) => {
+            figures[id] = figure;
+            const div = document.getElementById(id);
+            if (!div) return;
+            div.innerHTML = '<p class="gc-chargement">Chargement du graphique…</p>';
+            window.gcChargerPlotly().then(() => {
+                const cible = document.getElementById(id);
+                if (!cible) return;
+                cible.innerHTML = '';
+                const f = JSON.parse(JSON.stringify(figures[id]));
+                if (ecranTactileEtroit()) adapterAuMobile(f);
+                Plotly.newPlot(cible, f.data, f.layout, f.config);
+            }).catch(() => {
+                const cible = document.getElementById(id);
+                if (!cible) return;
+                cible.innerHTML =
+                    '<div class="gc-chargement-echec"><p>Le graphique interactif n\\'a pas pu '
+                    + 'être chargé (connexion lente ou interrompue). L\\'image reste '
+                    + 'disponible dans la réponse.</p>'
+                    + '<button type="button" class="gc-reessayer">Réessayer</button></div>';
+                cible.querySelector('.gc-reessayer').addEventListener(
+                    'click', () => window.gcAfficherFigure(id, figures[id]));
+            });
+        };
 
         document.addEventListener('keydown', (event) => {
             if (event.key === 'Escape') window.gcFermerPanneau();
@@ -391,6 +537,48 @@ app_ui = ui.page_fillable(
             return bouton;
         };
 
+        // ── Note de la dernière réponse (5 étoiles) ──────────────────
+        // Masquée pendant la génération (la note porterait sinon sur la
+        // réponse précédente), affichée et remise à zéro à la fin de chaque
+        // réponse. La valeur part au serveur dans `input.note_satisfaction`.
+        const barreNote = () => document.getElementById('gc-rating-bar');
+
+        const peindreEtoiles = (note) => {
+            const barre = barreNote();
+            if (!barre) return;
+            barre.querySelectorAll('.gc-etoile').forEach((etoile) => {
+                const n = Number(etoile.dataset.note);
+                etoile.classList.toggle('active', n <= note);
+                etoile.setAttribute('aria-pressed', String(n === note));
+            });
+            barre.querySelector('.gc-note-merci').textContent = note ? 'Merci !' : '';
+        };
+
+        window.gcNote = {
+            afficher: () => {
+                const barre = barreNote();
+                if (!barre) return;
+                peindreEtoiles(0);
+                barre.hidden = false;
+            },
+            masquer: () => {
+                clearTimeout(window.gcMinuterieNote);
+                const barre = barreNote();
+                if (barre) barre.hidden = true;
+                peindreEtoiles(0);
+            },
+        };
+
+        document.addEventListener('click', (event) => {
+            const etoile = event.target instanceof Element && event.target.closest('.gc-etoile');
+            if (!etoile) return;
+            const note = Number(etoile.dataset.note);
+            peindreEtoiles(note);
+            if (window.Shiny && Shiny.setInputValue) {
+                Shiny.setInputValue('note_satisfaction', String(note), {priority: 'event'});
+            }
+        });
+
         window.gcSetGenerating = (actif) => {
             window.gcGenere = !!actif;
             const bouton = construireStop();
@@ -398,6 +586,21 @@ app_ui = ui.page_fillable(
                 bouton.hidden = !actif;
                 if (actif) bouton.disabled = false;
             }
+            // Une réponse vient de se terminer : on propose de la noter, s'il
+            // y a bien eu une question. React peut afficher la question un
+            // peu après ce signal : on la cherche pendant 2 secondes.
+            clearTimeout(window.gcMinuterieNote);
+            if (actif) { window.gcNote.masquer(); return; }
+            let essais = 0;
+            const proposer = () => {
+                if (window.gcGenere) return;
+                if (document.querySelector('#chat .shiny-chat-user-message')) {
+                    window.gcNote.afficher();
+                } else if (++essais < 10) {
+                    window.gcMinuterieNote = setTimeout(proposer, 200);
+                }
+            };
+            proposer();
         };
 
         // ── Copie d'une réponse ──────────────────────────────────────
@@ -595,6 +798,23 @@ app_ui = ui.page_fillable(
             });
         };
 
+        // Cellules chiffrées des tableaux de réponse (« 3 000 000 »,
+        // « 20,00 % ») : jamais coupées sur deux lignes. Le tableau défile
+        // horizontalement à la place (voir app.css). Les cellules de texte
+        // gardent leur retour à la ligne.
+        const CHIFFRE = /^[\\s\\u00a0\\u202f\\d.,+\\-−%()]*(FCFA|F|%)?[\\s\\u00a0\\u202f%]*$/;
+        const marquerCellulesChiffrees = () => {
+            document.querySelectorAll(
+                '#chat .shiny-chat-message-content td:not(.gc-num), '
+                + '#chat .shiny-chat-message-content th:not(.gc-num)'
+            ).forEach((cellule) => {
+                const texte = (cellule.textContent || '').trim();
+                if (texte && /\\d/.test(texte) && texte.length <= 24 && CHIFFRE.test(texte)) {
+                    cellule.classList.add('gc-num');
+                }
+            });
+        };
+
         let observateur = null;
         let planifie = false;
 
@@ -606,6 +826,7 @@ app_ui = ui.page_fillable(
             try { construireStop(); } catch (e) { console.error(e); }
             try { construireBarreQuestion(); } catch (e) { console.error(e); }
             try { equiperMessages(); } catch (e) { console.error(e); }
+            try { marquerCellulesChiffrees(); } catch (e) { console.error(e); }
             finally {
                 if (observateur) {
                     observateur.observe(document.body, {childList: true, subtree: true});
@@ -648,7 +869,10 @@ app_ui = ui.page_fillable(
         # Titre centré avec drapeau inline
         ui.div(
             ui.tags.h1(
-                "LE GUICHET DE L'ENTREPRENEUR",
+                # Titre long sur ordinateur, court sur mobile : le titre long
+                # était tronqué en « LE GUICHET DE L'ENTREPREN… ».
+                ui.tags.span("LE GUICHET DE L'ENTREPRENEUR", class_="header-title-long"),
+                ui.tags.span("Guichet de l'Entrepreneur", class_="header-title-court"),
                 ui.tags.span(" BURKINA FASO", class_="header-country"),
                 ui.tags.img(
                     src="burkina-faso-flag-png-large.png",
@@ -664,10 +888,23 @@ app_ui = ui.page_fillable(
             class_="header-inner"
         ),
 
-        # Boutons export (droite)
+        # Boutons export (droite). Sur ordinateur : les deux boutons côte à
+        # côte. Sur mobile : un seul bouton « Exporter » qui déroule le choix
+        # Word / PDF (voir gcBasculerExport et app.css).
         ui.div(
-            ui.download_button(id="export_word", label="⬇ DOCX", class_="export-btn"),
-            ui.download_button(id="export_pdf", label="⬇ PDF", class_="export-btn"),
+            ui.tags.button(
+                "⬇ Exporter",
+                type="button",
+                class_="export-toggle",
+                onclick="gcBasculerExport(event)",
+                **{"aria-haspopup": "true", "aria-expanded": "false"},
+            ),
+            ui.div(
+                ui.download_button(id="export_word", label="⬇ DOCX", class_="export-btn"),
+                ui.download_button(id="export_pdf", label="⬇ PDF", class_="export-btn"),
+                class_="export-menu",
+            ),
+            id="gc-export-bar",
             class_="export-bar"
         ),
 
@@ -799,6 +1036,7 @@ ui.div(
                     "chat",
                     width="100%",
                     height="100%",
+                    placeholder="Posez votre question…",
                     # Avatar de l'assistant : le drapeau, identique à celui de
                     # l'indicateur de frappe ci-dessus. On remplace l'icône à
                     # la source plutôt que de la masquer en CSS : shinychat
@@ -835,20 +1073,34 @@ ui.div(
             # visible en permanence.
             ui.div(id="gc-toolbar", class_="gc-toolbar"),
 
-            # Barre de notation
+            # Barre de notation : 5 étoiles, masquée tant qu'aucune réponse
+            # n'est terminée (voir gcNote). Les anciens boutons radio 0 à 5
+            # cochaient « 0 » par défaut : la note semblait déjà donnée, et
+            # la barre occupait le bas de l'écran en permanence.
             ui.div(
                 ui.div(
-                    ui.tags.span("⭐ Notez cette réponse :", class_="rating-label"),
-                    ui.input_radio_buttons(
-                        id="note_satisfaction",
-                        label=None,
-                        choices={"0":"0","1":"1","2":"2","3":"3","4":"4","5":"5"},
-                        selected=None,
-                        inline=True,
+                    ui.tags.span("Cette réponse vous a-t-elle aidé ?", class_="rating-label"),
+                    ui.div(
+                        *[
+                            ui.tags.button(
+                                "★",
+                                type="button",
+                                class_="gc-etoile",
+                                title=f"{n} sur 5",
+                                **{"data-note": str(n), "aria-label": f"{n} sur 5"},
+                            )
+                            for n in range(1, 6)
+                        ],
+                        class_="gc-etoiles",
+                        role="group",
+                        **{"aria-label": "Note de 1 à 5"},
                     ),
+                    ui.tags.span("", class_="gc-note-merci", **{"aria-live": "polite"}),
                     class_="rating-inner"
                 ),
-                class_="rating-bar"
+                id="gc-rating-bar",
+                class_="rating-bar",
+                hidden="",
             ),
 
             class_="chat-column"
@@ -867,12 +1119,20 @@ ui.div(
             ui.div(
                 ui.output_ui("panneau_graphique"),
                 ui.output_data_frame("tableau_interactif"),
+                # Astuce affichée selon l'écran (voir app.css) : le zoom par
+                # glissement est désactivé au doigt.
                 ui.tags.p(
                     "Astuce : faites glisser pour zoomer, double-cliquez pour "
                     "revenir à la vue d'ensemble, cliquez sur la légende pour "
                     "masquer une série, et utilisez l'icône appareil photo pour "
                     "enregistrer l'image.",
-                    class_="gc-panneau-aide",
+                    class_="gc-panneau-aide gc-aide-ordinateur",
+                ),
+                ui.tags.p(
+                    "Astuce : touchez un point ou une barre pour lire sa valeur, "
+                    "touchez la légende pour masquer une série, et utilisez "
+                    "l'icône appareil photo pour enregistrer l'image.",
+                    class_="gc-panneau-aide gc-aide-mobile",
                 ),
                 class_="gc-panneau-corps",
             ),
@@ -933,6 +1193,39 @@ def server(input: Inputs, output: Outputs, session: Session):
     # conteneur verrouillé est plus sûr qu'un reactive.Value, dont l'écriture
     # hors du contexte de session n'est pas garantie par Shiny.
     derniere_ligne = _Boite(None)
+
+    # Note donnée avant que la ligne de la réponse soit écrite dans Google
+    # Sheets (écriture en tâche de fond) : elle est gardée ici et appliquée
+    # dès que la ligne est connue. Sans cela, une note rapide partait sur la
+    # ligne de la réponse PRÉCÉDENTE. Le verrou rend l'échange atomique
+    # entre le fil de l'écriture et celui de la session.
+    note_en_attente = _Boite(None)
+    verrou_note = threading.Lock()
+
+    def _ecrire_note(ligne: int, note: str):
+        def _update_note():
+            try:
+                sheet = _get_sheet()
+                sheet.update_cell(ligne, 5, note)
+                print(f"[Sheets] ✅ Note {note}/5 enregistrée ligne {ligne}")
+            except Exception as e:
+                print(f"[Sheets] ❌ Erreur note : {type(e).__name__} — {e}")
+
+        threading.Thread(target=_update_note, daemon=True).start()
+
+    def _ligne_ecrite(ligne: int):
+        """Rappel de save_to_sheets : mémorise la ligne, applique une note en attente."""
+        with verrou_note:
+            derniere_ligne.set(ligne)
+            note = note_en_attente.get()
+            note_en_attente.set(None)
+        if note:
+            _ecrire_note(ligne, note)
+
+    def _oublier_derniere_ligne():
+        with verrou_note:
+            derniere_ligne.set(None)
+            note_en_attente.set(None)
 
     # Historique conversationnel destiné au PIPELINE RAG.
     # Chaque entrée : {"question": ..., "resume": ...}. Le résumé est produit
@@ -1136,6 +1429,8 @@ def server(input: Inputs, output: Outputs, session: Session):
         mode_log = MODE_LABELS[mode]
 
         stream_controller.reset()
+        # Nouvelle réponse : une note ne doit plus viser la ligne précédente.
+        _oublier_derniere_ligne()
         await _basculer_generation(True, mode_label=mode_log)
 
         flux_lance = False
@@ -1174,7 +1469,7 @@ def server(input: Inputs, output: Outputs, session: Session):
                     config.MESSAGE_AUCUN_RESULTAT,
                     mode=mode_log,
                     outils="",
-                    on_row=derniere_ligne.set,
+                    on_row=_ligne_ecrite,
                 )
                 return
 
@@ -1248,7 +1543,7 @@ def server(input: Inputs, output: Outputs, session: Session):
                             full_response,
                             mode=mode_log,
                             outils=journal_outils.resume(),
-                            on_row=derniere_ligne.set,
+                            on_row=_ligne_ecrite,
                         )
                         _memoriser_echange(user_input, full_response)
 
@@ -1304,8 +1599,11 @@ def server(input: Inputs, output: Outputs, session: Session):
             )
             return
         element_interactif.set({"id": identifiant, "spec": spec})
+        # Le type sert au panneau à n'afficher l'astuce que pour un graphique.
+        type_element = json.dumps("tableau" if spec.get("type") == "tableau" else "graphique")
         await session.send_custom_message(
-            "eval_js", {"code": "window.gcOuvrirPanneau && gcOuvrirPanneau();"}
+            "eval_js",
+            {"code": f"window.gcOuvrirPanneau && gcOuvrirPanneau({type_element});"},
         )
 
     @render.text
@@ -1316,8 +1614,13 @@ def server(input: Inputs, output: Outputs, session: Session):
     @render.ui
     def panneau_graphique():
         element = element_interactif.get()
-        if element is None or element["spec"]["type"] == "tableau":
+        if element is None:
             return None
+        if element["spec"]["type"] == "tableau":
+            # Version mobile du tableau (montants formatés, 1re colonne
+            # figée). Masquée sur ordinateur, où le DataGrid filtrable
+            # ci-dessous est affiché à la place (voir app.css).
+            return ui.HTML(tableau_vers_html(element["spec"]))
         try:
             figure = construire_figure(element["spec"])
         except Exception:
@@ -1341,25 +1644,17 @@ def server(input: Inputs, output: Outputs, session: Session):
     @reactive.effect
     @reactive.event(input.note_satisfaction)
     def save_note():
-        note = input.note_satisfaction()
-        ligne = derniere_ligne.get()
-        if not note or ligne is None:
+        note = str(input.note_satisfaction() or "")
+        if note not in {"1", "2", "3", "4", "5"}:
             return
-
-        def _update_note():
-            try:
-                sheet = _get_sheet()
-                sheet.update_cell(ligne, 5, note)
-                print(f"[Sheets] ✅ Note {note}/5 enregistrée ligne {ligne}")
-            except Exception as e:
-                print(f"[Sheets] ❌ Erreur note : {type(e).__name__} — {e}")
-
-        threading.Thread(target=_update_note, daemon=True).start()
-        ui.notification_show(
-            f"Merci pour votre note : {note}/5",
-            type="message",
-            duration=3,
-        )
+        # Le remerciement s'affiche à côté des étoiles (« Merci ! »), côté
+        # navigateur : plus de notification en surimpression.
+        with verrou_note:
+            ligne = derniere_ligne.get()
+            if ligne is None:
+                note_en_attente.set(note)
+        if ligne is not None:
+            _ecrire_note(ligne, note)
     @reactive.effect
     @reactive.event(input.about_btn)
     def _afficher_about():
@@ -1555,13 +1850,12 @@ def server(input: Inputs, output: Outputs, session: Session):
         chat_model.set_turns([])
 
         historique_rag.set([])
-        derniere_ligne.set(None)
+        _oublier_derniere_ligne()
         dernier_mode.set(_mode_actif())
 
         ui.update_selectize("thematiques", selected=[], session=session)
         ui.update_selectize("question_suggeree", selected="", session=session)
         ui.update_selectize("cas_pratique", selected="", session=session)
-        ui.update_radio_buttons("note_satisfaction", selected=None, session=session)
 
         journal_outils.reinitialiser()
         element_interactif.set(None)
@@ -1570,6 +1864,10 @@ def server(input: Inputs, output: Outputs, session: Session):
         )
         await chat.append_message(MESSAGE_ACCUEIL)
         await _basculer_generation(False)
+        # Conversation vide : rien à noter.
+        await session.send_custom_message(
+            "eval_js", {"code": "window.gcNote && gcNote.masquer();"}
+        )
 
     #  Gestionnaire de suggestions
 
@@ -1593,4 +1891,41 @@ async def _servir_graphique(requete: Request) -> Response:
 
 app.starlette_app.router.routes.insert(
     0, Route("/graphique/{identifiant}.png", _servir_graphique, methods=["GET"])
+)
+
+# ── plotly.js servi compressé, avec mise en cache longue ─────────────
+# Le serveur de fichiers statiques n'envoie pas de version compressée :
+# 1,1 Mo à télécharger sur mobile au lieu de 0,37 Mo. Les fichiers sont
+# compressés une fois au démarrage. Leur nom porte la version de plotly.js :
+# le navigateur peut donc les garder un an (« immutable »).
+def _charger_fichiers_plotly() -> dict:
+    fichiers = {}
+    for nom in (FICHIER_PLOTLY_JS, FICHIER_LOCALE_FR):
+        chemin = DOSSIER_PLOTLY_JS / nom
+        if chemin.exists():
+            brut = chemin.read_bytes()
+            fichiers[nom] = (brut, gzip.compress(brut, compresslevel=9))
+        else:
+            logger.warning("plotly.js introuvable : %s", chemin)
+    return fichiers
+
+
+_FICHIERS_PLOTLY = _charger_fichiers_plotly()
+
+
+async def _servir_plotly(requete: Request) -> Response:
+    contenu = _FICHIERS_PLOTLY.get(requete.path_params.get("fichier", ""))
+    if contenu is None:
+        return Response(status_code=404)
+    brut, compresse = contenu
+    entetes = {"Cache-Control": "public, max-age=31536000, immutable",
+               "Vary": "Accept-Encoding"}
+    if "gzip" in requete.headers.get("accept-encoding", ""):
+        entetes["Content-Encoding"] = "gzip"
+        return Response(compresse, media_type="text/javascript", headers=entetes)
+    return Response(brut, media_type="text/javascript", headers=entetes)
+
+
+app.starlette_app.router.routes.insert(
+    0, Route("/plotly/{fichier}", _servir_plotly, methods=["GET"])
 )

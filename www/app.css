@@ -582,3 +582,138 @@
 @media (max-width: 768px) {
   .gc-panneau { width: 100vw; }
 }
+
+/* ── Mobile et ordinateur : retouches d'affichage (A1 à C3) ─────────── */
+
+/* A2. Graphiques des réponses à la largeur de la bulle. L'ancienne règle
+   ne visait que les images « data: » : les graphiques servis par adresse
+   (graphique/<id>.png) gardaient leurs 800 px et débordaient sur mobile.
+   C3. Toucher ou cliquer l'image ouvre la version interactive. */
+.shiny-chat-message-content img {
+  max-width: 100%; height: auto;
+}
+.shiny-chat-message-content img[src^="graphique/"] {
+  border-radius: 6px; cursor: zoom-in;
+}
+
+/* A3. Tableaux des réponses : défilement horizontal dans la bulle au lieu
+   de déborder ; cellules chiffrées jamais coupées (classe posée par le
+   script de app.py). */
+.shiny-chat-message-content table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.shiny-chat-message-content .gc-num { white-space: nowrap; }
+
+/* A1. Panneau : chargement de plotly.js et échec éventuel. */
+.gc-chargement {
+  margin: 40px 0; text-align: center; color: #5d6d7e; font-size: 14px;
+}
+.gc-chargement-echec {
+  margin: 24px 0; padding: 14px 16px; border-radius: 8px;
+  background: #fdf2e9; border-left: 3px solid #ca6f1e; font-size: 14px;
+}
+.gc-chargement-echec p { margin: 0 0 10px 0; }
+.gc-reessayer {
+  background: #1a5276; color: #fff; border: none; border-radius: 6px;
+  padding: 6px 14px; font-size: 13px; cursor: pointer;
+}
+.gc-panneau { height: 100dvh; }
+
+/* Astuce : version souris ou version doigt ; aucune pour un tableau. */
+.gc-aide-mobile { display: none; }
+.gc-panneau-tableau .gc-panneau-aide { display: none; }
+
+/* B3. Tableau mobile du panneau (montants formatés, 1re colonne figée) :
+   masqué sur ordinateur, où le tableau filtrable est affiché. */
+.gc-tableau-mobile { display: none; }
+.gc-tableau-defilement {
+  overflow-x: auto; -webkit-overflow-scrolling: touch;
+  background: #fff; border: 1px solid #dde1e7; border-radius: 8px;
+}
+.gc-tableau-mobile table { border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.gc-tableau-mobile th, .gc-tableau-mobile td {
+  padding: 8px 10px; border-bottom: 1px solid #edf0f3; text-align: left;
+}
+.gc-tableau-mobile th {
+  background: #eaf0f6; color: #1a5276; font-weight: 600; white-space: nowrap;
+}
+.gc-tableau-mobile td.gc-num { text-align: right; white-space: nowrap; }
+.gc-tableau-mobile td.gc-num-texte { white-space: nowrap; }
+.gc-tableau-mobile th:first-child, .gc-tableau-mobile td:first-child {
+  position: sticky; left: 0; z-index: 1;
+  background: #fff; box-shadow: 1px 0 0 #dde1e7;
+}
+.gc-tableau-mobile th:first-child { background: #eaf0f6; }
+.gc-tableau-source { font-size: 12px; font-style: italic; color: #5d6d7e; margin: 8px 2px 0; }
+
+/* B4. Note en étoiles, affichée après chaque réponse. */
+.rating-bar[hidden] { display: none; }
+.gc-etoiles { display: inline-flex; gap: 2px; }
+.gc-etoile {
+  background: none; border: none; padding: 0 2px; cursor: pointer;
+  font-size: 22px; line-height: 1; color: #cfd8dc;
+  transition: color 0.12s, transform 0.12s;
+}
+.gc-etoile.active { color: #f1c40f; }
+.gc-etoile:hover { transform: scale(1.12); }
+.gc-etoiles:hover .gc-etoile { color: #f7dc6f; }
+.gc-etoiles .gc-etoile:hover ~ .gc-etoile { color: #cfd8dc; }
+.gc-note-merci { font-size: 12px; color: #1e8449; font-weight: 600; }
+
+/* B5. En-tête : titre court et menu « Exporter » réservés au mobile. */
+.header-title-court { display: none; }
+.export-bar { position: relative; }
+.export-menu { display: flex; gap: 6px; }
+.export-toggle { display: none; }
+
+@media (max-width: 768px) {
+  /* B1. Avatar réduit : la réponse gagne en largeur. */
+  .shiny-chat-message .message-icon {
+    width: 24px !important; height: 24px !important; min-width: 24px;
+    border-width: 1.5px !important;
+  }
+  .shiny-chat-message { column-gap: 6px !important; gap: 6px !important; }
+  .shiny-chat-message > .shiny-chat-message-content { max-width: 100%; }
+
+  /* A1/B2. Astuce adaptée au doigt. */
+  .gc-aide-ordinateur { display: none; }
+  .gc-aide-mobile { display: block; }
+  .gc-panneau-tableau .gc-panneau-aide { display: none; }
+  .gc-panneau-corps { padding: 10px; }
+
+  /* B3. Tableau lisible à la place du tableau filtrable. */
+  .gc-tableau-mobile { display: block; }
+  #tableau_interactif { display: none !important; }
+
+  /* B4. Barre de notation compacte ; rangée d'outils masquée quand elle
+     est vide (elle ne contient que le bouton « Arrêter », caché hors
+     génération) : elle laissait une bande blanche sous la saisie. */
+  .rating-bar { padding: 2px 10px; }
+  .rating-inner { gap: 8px; flex-wrap: nowrap; }
+  .rating-label { font-size: 12px; }
+  .gc-etoile { font-size: 24px; padding: 2px 3px; }
+  .gc-toolbar:not(:has(> :not([hidden]))) { display: none; }
+
+  /* B5. Titre court et un seul bouton d'export. */
+  .header-title-long { display: none; }
+  .header-title-court { display: inline; }
+  .header-title { font-size: 15px; }
+  .export-toggle {
+    display: inline-block;
+    background: transparent; border: 1px solid #1a5276; border-radius: 6px;
+    color: #1a5276; font-size: 12px; font-weight: 600; padding: 5px 10px;
+    white-space: nowrap;
+  }
+  .export-menu {
+    display: none;
+    position: absolute; top: calc(100% + 6px); right: 0; z-index: 300;
+    flex-direction: column; gap: 6px; min-width: 140px; padding: 8px;
+    background: #fff; border: 1px solid #dde1e7; border-radius: 8px;
+    box-shadow: 0 6px 18px rgba(44, 62, 80, 0.18);
+  }
+  .export-bar.ouvert .export-menu { display: flex; }
+  .export-menu .export-btn { font-size: 13px; padding: 8px 10px; text-align: left; }
+}
