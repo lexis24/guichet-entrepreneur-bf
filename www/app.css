@@ -340,7 +340,10 @@
           background-color: #ffffff;
           color: #2c3e50;
           border-radius: 16px 16px 16px 4px;
-          padding: 10px 14px;
+          /* `!important` : shinychat impose `padding-right: 1px` avec la même
+             spécificité que nous, et sa feuille passe après la nôtre. Le texte
+             des réponses collait donc au bord droit de la bulle. */
+          padding: 10px 14px !important;
           margin: 6px auto 6px 0;
           max-width: 80%;
           box-shadow: 0 1px 4px rgba(0,0,0,0.07);
@@ -348,6 +351,15 @@
           line-height: 1.6;
           border-left: 3px solid #1a5276;
         }
+
+        /* Un mot plus large que la bulle (adresse, nom de fichier) débordait
+           hors du cadre et se retrouvait coupé au bord de l'écran. */
+        .shiny-chat-user-message,
+        .shiny-chat-message > .shiny-chat-message-content {
+          overflow-wrap: break-word;
+        }
+        /* Les blocs de code ne se coupent pas : ils défilent. */
+        .shiny-chat-message-content pre { max-width: 100%; overflow-x: auto; }
 
         /* Input chat */
         .shiny-chat-input-container,
