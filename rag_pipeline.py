@@ -131,58 +131,79 @@ def retrieve_documents(question: str, themes: list = [], top_k: int = None) -> l
     result = vo.embed([question], model=config.EMBED_MODEL, input_type="query")
     embedding = result.embeddings[0]
 
-    with _ConnexionEmpruntee() as conn:
-        cur = conn.cursor()
-        try:
-            if not themes:
-                # Aucune thématique → chercher dans toutes
-                cur.execute(
-                    """
-                    SELECT contenu, source, thematique,
-                           1 - (embedding <=> %s::vector) AS score
-                    FROM documents
-                    ORDER BY embedding <=> %s::vector
-                    LIMIT %s
-                    """,
-                    (embedding, embedding, top_k),
-                )
-            elif len(themes) == 1:
-                theme_key = config.THEMATIQUES[themes[0]]
-                cur.execute(
-                    """
-                    SELECT contenu, source, thematique,
-                           1 - (embedding <=> %s::vector) AS score
-                    FROM documents
-                    WHERE thematique = %s
-                    ORDER BY embedding <=> %s::vector
-                    LIMIT %s
-                    """,
-                    (embedding, theme_key, embedding, top_k),
-                )
-            else:
-                theme_keys = [
-                    config.THEMATIQUES[t] for t in themes if t in config.THEMATIQUES
-                ]
-                placeholders = ",".join(["%s"] * len(theme_keys))
-                cur.execute(
-                    f"""
-                    SELECT contenu, source, thematique,
-                           1 - (embedding <=> %s::vector) AS score
-                    FROM documents
-                    WHERE thematique IN ({placeholders})
-                    ORDER BY embedding <=> %s::vector
-                    LIMIT %s
-                    """,
-                    [embedding] + theme_keys + [embedding, top_k],
-                )
+    if not themes:
+        # Aucune thématique → chercher dans toutes
+        requete = """
+            SELECT contenu, source, thematique,
+                   1 - (embedding <=> %s::vector) AS score
+            FROM documents
+            ORDER BY embedding <=> %s::vector
+            LIMIT %s
+            """
+        parametres = (embedding, embedding, top_k)
+    elif len(themes) == 1:
+        theme_key = config.THEMATIQUES[themes[0]]
+        requete = """
+            SELECT contenu, source, thematique,
+                   1 - (embedding <=> %s::vector) AS score
+            FROM documents
+            WHERE thematique = %s
+            ORDER BY embedding <=> %s::vector
+            LIMIT %s
+            """
+        parametres = (embedding, theme_key, embedding, top_k)
+    else:
+        theme_keys = [
+            config.THEMATIQUES[t] for t in themes if t in config.THEMATIQUES
+        ]
+        placeholders = ",".join(["%s"] * len(theme_keys))
+        requete = f"""
+            SELECT contenu, source, thematique,
+                   1 - (embedding <=> %s::vector) AS score
+            FROM documents
+            WHERE thematique IN ({placeholders})
+            ORDER BY embedding <=> %s::vector
+            LIMIT %s
+            """
+        parametres = [embedding] + theme_keys + [embedding, top_k]
 
-            rows = cur.fetchall()
-            return [
-                {"contenu": r[0], "source": r[1], "thematique": r[2], "score": r[3]}
-                for r in rows
-            ]
-        finally:
-            cur.close()
+    rows = _executer_lecture(requete, parametres)
+    return [
+        {"contenu": r[0], "source": r[1], "thematique": r[2], "score": r[3]}
+        for r in rows
+    ]
+
+
+def _executer_lecture(requete: str, parametres) -> list:
+    """Exécute un SELECT et renvoie ses lignes, en écartant les connexions mortes.
+
+    Neon ferme les connexions restées inactives (mise en veille du calcul,
+    délai d'inactivité). Le pool ne le voit qu'à l'usage : la première
+    requête après une pause échouait alors avec « SSL connection has been
+    closed unexpectedly », et l'utilisateur devait reposer sa question.
+
+    Chaque échec de connexion retire la connexion du pool (voir
+    :class:`_ConnexionEmpruntee`) et la requête est relancée. Le pool pouvant
+    contenir jusqu'à ``DB_POOL_MAX`` connexions mortes, on tente
+    ``DB_POOL_MAX + 1`` fois : la dernière tentative ouvre forcément une
+    connexion neuve. Une vraie panne de la base échoue vite (connexion
+    refusée) et remonte l'erreur.
+    """
+    tentatives = config.DB_POOL_MAX + 1
+    for tentative in range(1, tentatives + 1):
+        try:
+            with _ConnexionEmpruntee() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute(requete, parametres)
+                    return cur.fetchall()
+                finally:
+                    cur.close()
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
+            if tentative == tentatives:
+                raise
+            print(f"[Neon] Connexion fermée par le serveur, nouvelle tentative "
+                  f"({tentative}/{tentatives - 1}) : {str(e).strip()}")
 
 
 # ── Étape 2 : reranking ──────────────────────────────────────────────

@@ -3,6 +3,8 @@
 
 import random
 
+import config
+
 QUESTIONS_PAR_THEME = {
     "fiscalite_finances_publiques": [
         "Quel est le taux de TVA applicable au Burkina Faso ?",
@@ -186,17 +188,51 @@ QUESTIONS_PAR_THEME = {
         
 }
 
-# Mapping des labels de thématiques aux clés utilisées dans QUESTIONS_PAR_THEME
-THEMATIQUES_KEYS = {
-    "Fiscalité et finances publiques": "fiscalite_finances_publiques",
-    "Comptabilité et droit des sociétés": "droit_ohada_societes",
-    "Création d'entreprise et accompagnement": "entrepreneuriat_creation",
-    "Sources de financement et investissement":  "finance_banque_investissement",
-    "Marchés publics":  "marche_publics",
-    "Import/Export et douane":  "commerce_douane_normalisation",
-    "Droit social et travail":            "droit_social_travail",
-    "Statistiques, études et rapports":   "statistiques_etudes_rapports",
-    "Services essentiels et réseaux (eau, électricité, Internet et hydrocarbures)":"services_essentiels_reseaux",
+# Mapping des labels de thématiques aux clés utilisées dans QUESTIONS_PAR_THEME.
+# Repris de config.THEMATIQUES (source unique) : une copie locale avait gardé
+# l'ancien libellé « Droit social et travail » après son renommage en
+# « Droit social », et le filtre n'affichait plus aucune suggestion.
+THEMATIQUES_KEYS = config.THEMATIQUES
+
+# ============================================================
+# Banque de CAS PRATIQUES chiffrés (menu « Cas pratique »)
+# ------------------------------------------------------------
+# Chaque énoncé contient toutes les données nécessaires : le modèle appelle
+# directement l'outil de calcul, sans demander de précision. Les résultats
+# attendus sont ceux de CALCULS.md, vérifiés par les tests.
+# ============================================================
+
+CAS_PRATIQUES_PAR_THEME = {
+    "droit_social_travail": [
+        "Calcule l'IUTS d'un salarié de catégorie C : salaire de base 200 000 FCFA, "
+        "indemnité de logement 50 000, indemnité de transport 25 000, "
+        "retenue retraite 15 125, 2 enfants à charge.",
+        "Calcule le salaire net et le coût employeur d'un salarié CNSS de catégorie C : "
+        "salaire de base 200 000 FCFA, prime de rendement 50 000, sans charge de famille.",
+        "Calcule les cotisations CNSS salariales et patronales pour un salaire "
+        "de 1 000 000 FCFA par mois.",
+        "Calcule les cotisations CARFO d'un agent public en détachement, "
+        "salaire indiciaire de 200 000 FCFA par mois.",
+    ],
+    "fiscalite_finances_publiques": [
+        "Calcule la TVA sur une facture de 2 500 000 FCFA HT au taux normal.",
+        "Ma SARL a réalisé un bénéfice imposable de 10 000 500 FCFA pour un chiffre "
+        "d'affaires HT de 300 000 000 FCFA : combien d'impôts sur le bénéfice dois-je payer ?",
+        "J'ai un commerce à Koupéla avec un chiffre d'affaires annuel de 8 000 000 FCFA : "
+        "combien de CME dois-je payer ?",
+        "Calcule la patente d'une entreprise avec un chiffre d'affaires HT de 60 000 000 FCFA "
+        "et une valeur locative annuelle de 2 400 000 FCFA.",
+        "Je loue un local commercial 500 000 FCFA HT par mois : combien d'IRF ?",
+        "Je paie une prestation de service de 1 000 000 FCFA HT à un prestataire qui a un IFU : "
+        "quelle retenue à la source dois-je opérer ?",
+        "Ma société verse 10 000 000 FCFA de dividendes : combien d'IRCM ?",
+    ],
+    "finance_banque_investissement": [
+        "Établis l'échéancier d'un crédit de 5 000 000 FCFA sur 24 mois au taux de 12 % "
+        "par an, remboursé par mensualités constantes.",
+        "Établis le plan d'amortissement linéaire d'un véhicule neuf de 15 000 000 FCFA "
+        "sur 5 ans, mis en service le 1er janvier 2026.",
+    ],
 }
 
 # ============================================================
@@ -339,6 +375,30 @@ def get_questions_suggerees(themes_labels: list, mode: str = "assistant") -> lis
             questions_filtrees.extend(banque[key])
 
     return questions_filtrees
+
+
+def get_cas_pratiques(themes_labels: list, mode: str = "assistant") -> list:
+    """
+    Retourne les cas pratiques chiffrés selon les thématiques choisies.
+
+    - Si themes_labels est vide → tous les cas (la banque est courte)
+    - Si une ou plusieurs thématiques → les cas de ces thématiques ; liste
+      vide si aucune n'a de cas pratique
+    - En mode Coach → aucun cas : ce mode accompagne des démarches, il ne
+      présente pas de calculs
+    """
+    if str(mode).strip().lower() == "coach":
+        return []
+
+    if not themes_labels:
+        cles = list(CAS_PRATIQUES_PAR_THEME)
+    else:
+        cles = [THEMATIQUES_KEYS.get(label) for label in themes_labels]
+
+    cas = []
+    for cle in cles:
+        cas.extend(CAS_PRATIQUES_PAR_THEME.get(cle, []))
+    return cas
 
 
 def toutes_les_questions(mode: str = "assistant") -> list:

@@ -414,7 +414,7 @@ class TestSuggestions:
 
     def test_plusieurs_thematiques_sont_cumulees(self):
         resultat = qs.get_questions_suggerees(
-            ["Marchés publics", "Droit social et travail"]
+            ["Marchés publics", "Droit social"]
         )
         assert len(resultat) == (
             len(qs.QUESTIONS_PAR_THEME["marche_publics"])

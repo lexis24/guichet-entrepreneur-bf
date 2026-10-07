@@ -26,7 +26,7 @@ from starlette.routing import Route
 from about_ui import about_modal_ui
 from exports import generer_pdf, generer_word
 from notifications import envoyer_notification_suggestion
-from questions_suggestions import get_questions_suggerees
+from questions_suggestions import get_cas_pratiques, get_questions_suggerees
 from voice_dictation import init_voice_dictation, voice_dictation_ui
 
 # ── Modules du projet : configuration, RAG, modèle, prompts, mode ──
@@ -70,6 +70,9 @@ MESSAGE_ACCUEIL = (
     "Burkina Faso ? Choisissez une thématique et posez votre question. "
     "Je suis prêt !"
 )
+
+#: Texte du menu « Cas pratique » quand des cas sont disponibles.
+PLACEHOLDER_CAS_PRATIQUE = "Choisissez un calcul à essayer…"
 
 
 class _Boite:
@@ -293,18 +296,43 @@ app_ui = ui.page_fillable(
             p.setAttribute('aria-hidden', 'true');
         };
 
-        document.addEventListener('click', (event) => {
+        const lienInteractif = (event) => {
             const cible = event.target;
-            if (!(cible instanceof Element)) return;
-            const lien = cible.closest('a[href^="#interactif-"]');
-            if (!lien) return;
-            event.preventDefault();
-            event.stopPropagation();
+            if (!(cible instanceof Element)) return null;
+            return cible.closest('a[href^="#interactif-"]');
+        };
+
+        const ouvrirDepuisLien = (lien) => {
             const id = lien.getAttribute('href').slice('#interactif-'.length);
             if (window.Shiny && Shiny.setInputValue) {
                 Shiny.setInputValue('gc_ouvrir_interactif', {id: id, ts: Date.now()},
                                     {priority: 'event'});
             }
+        };
+
+        // Ouverture dès l'APPUI, pas au clic. Pendant que la réponse
+        // s'écrit encore sous le graphique, le chat défile vers le bas : le
+        // lien glisse entre l'appui et le relâchement, et le navigateur
+        // n'émet alors aucun « click » (appui et relâchement sur deux
+        // éléments différents). L'utilisateur devait recliquer, parfois
+        // plusieurs fois.
+        document.addEventListener('pointerdown', (event) => {
+            if (event.button !== 0) return;
+            const lien = lienInteractif(event);
+            if (!lien) return;
+            event.preventDefault();
+            ouvrirDepuisLien(lien);
+        }, true);
+
+        // Le « click » ne sert plus qu'à bloquer la navigation vers
+        // « #interactif-… », et à l'activation au clavier (Entrée sur le
+        // lien : event.detail vaut 0, aucun pointerdown n'a eu lieu).
+        document.addEventListener('click', (event) => {
+            const lien = lienInteractif(event);
+            if (!lien) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.detail === 0) ouvrirDepuisLien(lien);
         }, true);
 
         document.addEventListener('keydown', (event) => {
@@ -683,6 +711,14 @@ ui.div(
         options={"placeholder": "Sélectionnez une question…"},
     ),
 
+    ui.input_selectize(
+        id="cas_pratique",
+        label="🧮 Cas pratique",
+        choices=[""] + get_cas_pratiques([]),
+        multiple=False,
+        options={"placeholder": PLACEHOLDER_CAS_PRATIQUE},
+    ),
+
     ui.tags.p(
         "💡 Laissez vide pour toutes les thématiques, "
         "ou sélectionnez-en une ou plusieurs pour des réponses ciblées.",
@@ -964,6 +1000,15 @@ def server(input: Inputs, output: Outputs, session: Session):
             selected="",
             session=session
         )
+        nouveaux_cas = get_cas_pratiques(themes, mode=_mode_actif())
+        ui.update_selectize(
+            id="cas_pratique",
+            choices=[""] + nouveaux_cas,
+            selected="",
+            options={"placeholder": PLACEHOLDER_CAS_PRATIQUE if nouveaux_cas
+                     else "Aucun cas pratique pour cette thématique"},
+            session=session
+        )
 
     # ── Notification discrète lors d'un changement de mode ───────
     # L'effet n'est CRÉÉ que s'il a un objet : sans sélecteur de mode,
@@ -999,6 +1044,19 @@ def server(input: Inputs, output: Outputs, session: Session):
             selected="",
             session=session
         )
+
+    # ── Pré-remplissage champ chat via cas pratique ──────────────
+    # Même principe que la question suggérée : l'énoncé est modifiable
+    # (montants, catégorie…) avant envoi.
+    @reactive.effect
+    @reactive.event(input.cas_pratique)
+    async def prefill_cas_pratique():
+        cas = input.cas_pratique()
+        if not cas:
+            return
+
+        chat.update_user_input(value=cas, focus=True, submit=False)
+        ui.update_selectize("cas_pratique", selected="", session=session)
             
 
     # ── Interruption de la génération ─────────────────────────────
@@ -1502,6 +1560,7 @@ def server(input: Inputs, output: Outputs, session: Session):
 
         ui.update_selectize("thematiques", selected=[], session=session)
         ui.update_selectize("question_suggeree", selected="", session=session)
+        ui.update_selectize("cas_pratique", selected="", session=session)
         ui.update_radio_buttons("note_satisfaction", selected=None, session=session)
 
         journal_outils.reinitialiser()
