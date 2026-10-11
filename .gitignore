@@ -17,7 +17,6 @@ uploads/
 logs/
 demo_*.html
 tests/
-PLANNING_STAGIAIRES.md
 # ── Notes de travail et sauvegardes locales ──────────────────────────
 # (index_builder_neon.py N'EST PLUS ignoré : c'est le script d'indexation
 #  documenté dans le README, il fait partie du projet.)
@@ -29,3 +28,4 @@ project_summary.txt
 REVUE_EXPERT.md
 CALCULS.md
 CALCULS.pdf
+PLANNING_STAGIAIRES.md
