@@ -315,6 +315,70 @@ app_ui = ui.page_fillable(
         });
     """),
 
+    # ── JS : perte de connexion ──────────────────────────────────────────
+    # Un téléphone qui se met en veille, passe de la 4G au Wi-Fi ou change
+    # d'application ferme la liaison avec le serveur. Shiny pose alors un
+    # voile gris SANS rien expliquer et ne se reconnecte pas (la
+    # reconnexion suppose un serveur capable de conserver la session, ce
+    # qui n'est pas le cas ici) : l'application semblait plantée.
+    ui.tags.script("""
+    (() => {
+        const CLE_DERNIERE_RECHARGE = 'gcDerniereRecharge';
+        const DELAI_ENTRE_RECHARGES = 60000;   // garde-fou anti-boucle
+
+        const conversationEntamee = () =>
+            !!document.querySelector('#chat .shiny-chat-user-message');
+
+        const rechargeRecente = () => {
+            try {
+                return Date.now() - Number(sessionStorage.getItem(CLE_DERNIERE_RECHARGE) || 0)
+                       < DELAI_ENTRE_RECHARGES;
+            } catch (e) { return false; }      // navigation privée
+        };
+
+        const recharger = () => {
+            try { sessionStorage.setItem(CLE_DERNIERE_RECHARGE, String(Date.now())); } catch (e) {}
+            location.reload();
+        };
+
+        const afficherPanneau = () => {
+            if (document.getElementById('gc-deconnexion')) return;
+            const boite = document.createElement('div');
+            boite.id = 'gc-deconnexion';
+            boite.className = 'gc-deconnexion';
+            boite.setAttribute('role', 'alertdialog');
+            boite.innerHTML =
+                '<div class="gc-deconnexion-boite">'
+              + '<p class="gc-deconnexion-titre">Connexion interrompue</p>'
+              + '<p>La liaison avec le serveur a été perdue : mise en veille du '
+              + 'téléphone, changement de réseau ou coupure passagère.</p>'
+              + '<p class="gc-deconnexion-note">Rechargez la page pour continuer. '
+              + 'La conversation en cours repartira de zéro.</p>'
+              + '<button type="button" class="gc-deconnexion-btn">Recharger la page</button>'
+              + '</div>';
+            document.body.appendChild(boite);
+            boite.querySelector('button').addEventListener('click', recharger);
+        };
+
+        $(document).on('shiny:disconnected', () => {
+            // L'indicateur de frappe resterait allumé pour toujours.
+            if (window.gcSetGenerating) { try { window.gcSetGenerating(false); } catch (e) {} }
+            // Rien à perdre tant qu'aucune question n'a été posée : on
+            // recharge tout seul, au plus une fois par minute.
+            if (!conversationEntamee() && !rechargeRecente()) {
+                recharger();
+                return;
+            }
+            afficherPanneau();
+        });
+
+        $(document).on('shiny:connected', () => {
+            const boite = document.getElementById('gc-deconnexion');
+            if (boite) boite.remove();
+        });
+    })();
+    """),
+
     # ── JS : panneau interactif (graphiques Plotly, tableaux filtrables) ──
     # Le clic sur un lien « #interactif-<id> » d'une réponse est intercepté
     # en phase de CAPTURE, avant tout traitement de shinychat, puis envoyé au

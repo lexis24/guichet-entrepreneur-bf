@@ -661,6 +661,41 @@
 .gc-tableau-mobile th:first-child { background: #eaf0f6; }
 .gc-tableau-source { font-size: 12px; font-style: italic; color: #5d6d7e; margin: 8px 2px 0; }
 
+/* Perte de connexion : Shiny grise la page sans rien dire. Ce panneau
+   explique ce qui s'est passé et propose de recharger. */
+.gc-deconnexion {
+  position: fixed; inset: 0; z-index: 100000;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+}
+.gc-deconnexion-boite {
+  max-width: 420px;
+  background-color: #ffffff;
+  border: 1px solid #dde1e7;
+  border-left: 4px solid #1a5276;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(44, 62, 80, 0.25);
+  padding: 20px 22px;
+  color: #2c3e50;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.gc-deconnexion-boite p { margin: 0 0 10px 0; }
+.gc-deconnexion-titre { font-size: 16px; font-weight: 700; color: #1a5276; }
+.gc-deconnexion-note { font-size: 13px; color: #5d6d7e; }
+.gc-deconnexion-btn {
+  margin-top: 6px;
+  background-color: #1a5276;
+  border: none;
+  border-radius: 6px;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px 16px;
+  cursor: pointer;
+}
+.gc-deconnexion-btn:hover { background-color: #154360; }
+
 /* B4. Note en étoiles, affichée après chaque réponse. */
 .rating-bar[hidden] { display: none; }
 .gc-etoiles { display: inline-flex; gap: 5px; }
