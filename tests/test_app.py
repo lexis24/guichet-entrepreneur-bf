@@ -577,10 +577,29 @@ class TestCauseCoupure:
             ({"code": 1006, "en_ligne": True, "masque_s": 240}, "veille"),
             ({"code": 1006, "en_ligne": True, "reseau_change": True}, "changement de réseau"),
             ({"code": 1006, "en_ligne": True}, "coupure réseau passagère"),
+            # iPhone : coupure détectée au RETOUR du réseau.
+            ({"code": 1006, "en_ligne": True, "hors_ligne_s": 60}, "réseau coupé"),
         ],
     )
     def test_cause_probable(self, faits, cause):
         assert cause in app.decrire_coupure(faits)
+
+    def test_perte_de_reseau_prime_sur_la_veille(self):
+        """Réseau coupé ET onglet masqué : la perte de réseau est la cause directe."""
+        ligne = app.decrire_coupure({"code": 1006, "en_ligne": True,
+                                     "hors_ligne_s": 45, "masque_s": 120})
+        assert "réseau coupé" in ligne
+        assert "en ligne à la détection" in ligne
+        assert "réseau perdu pendant 45 s" in ligne
+
+    def test_route_ping_vide_et_non_mise_en_cache(self):
+        """Sondée après une coupure, sur données mobiles : réponse vide."""
+        from starlette.testclient import TestClient
+
+        r = TestClient(app.app).get("/ping")
+        assert r.status_code == 204
+        assert r.content == b""
+        assert r.headers["cache-control"] == "no-store"
 
     def test_le_serveur_prime_sur_l_etat_du_navigateur(self):
         """Un redémarrage reste un redémarrage, même onglet masqué."""

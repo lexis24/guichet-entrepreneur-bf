@@ -149,13 +149,17 @@ def decrire_coupure(faits) -> str:
 
     code = nombre("code")
     masque = nombre("masque_s")
+    # Sur iPhone, la coupure n'est souvent détectée qu'au RETOUR du réseau :
+    # « en_ligne » vaut alors true. hors_ligne_s garde la durée de la
+    # dernière perte de réseau observée juste avant la détection.
+    hors_ligne = nombre("hors_ligne_s")
     en_ligne = faits.get("en_ligne") is not False
 
     if code in (1001, 1012):
         cause = "arrêt ou redémarrage du serveur"
     elif code == 1011:
         cause = "le serveur ne recevait plus de réponse du navigateur (ping)"
-    elif not en_ligne:
+    elif not en_ligne or hors_ligne is not None:
         cause = "réseau coupé côté utilisateur"
     elif masque is not None and masque >= 10:
         cause = "onglet en arrière-plan ou appareil en veille"
@@ -165,7 +169,9 @@ def decrire_coupure(faits) -> str:
         cause = "coupure réseau passagère ou proxy"
 
     details = [f"code {code if code is not None else 'inconnu'}"]
-    details.append("en ligne" if en_ligne else "hors ligne")
+    details.append("en ligne à la détection" if en_ligne else "hors ligne à la détection")
+    if hors_ligne is not None:
+        details.append(f"réseau perdu pendant {hors_ligne} s")
     if masque is not None:
         details.append(f"onglet masqué pendant {masque} s")
     if isinstance(faits.get("type_reseau"), str):
@@ -465,6 +471,31 @@ app_ui = ui.page_fillable(
             navigator.connection.addEventListener('change', () => { reseauChange = true; });
         }
 
+        // Sur iPhone, la coupure n'est souvent détectée qu'au RETOUR du
+        // réseau : navigator.onLine est alors de nouveau vrai. On garde donc
+        // la durée de la dernière perte de réseau. L'indicateur est aussi
+        // relu toutes les 2 s, les événements online/offline n'étant pas
+        // émis de façon fiable par tous les navigateurs mobiles.
+        let debutHorsLigne = navigator.onLine === false ? Date.now() : null;
+        let dernierHorsLigne = null;           // { duree, fin } en ms
+        const passerHorsLigne = () => {
+            if (debutHorsLigne === null) debutHorsLigne = Date.now();
+        };
+        const repasserEnLigne = () => {
+            if (debutHorsLigne === null) return;
+            const maintenant = Date.now();
+            dernierHorsLigne = { duree: maintenant - debutHorsLigne, fin: maintenant };
+            debutHorsLigne = null;
+        };
+        window.addEventListener('offline', passerHorsLigne);
+        window.addEventListener('online', repasserEnLigne);
+        setInterval(() => (navigator.onLine ? repasserEnLigne() : passerHorsLigne()), 2000);
+        const dureeHorsLigne = (maintenant) => {
+            if (debutHorsLigne !== null) return maintenant - debutHorsLigne;
+            if (dernierHorsLigne && maintenant - dernierHorsLigne.fin < 60000) return dernierHorsLigne.duree;
+            return null;
+        };
+
         // Au réveil d'un téléphone, l'onglet redevient visible AVANT que la
         // coupure soit détectée : on garde donc la durée de la dernière mise
         // en arrière-plan, pas seulement celle en cours.
@@ -502,10 +533,12 @@ app_ui = ui.page_fillable(
             if (depart) return;
             const maintenant = Date.now();
             const masque = dureeMasque(maintenant);
+            const horsLigne = dureeHorsLigne(maintenant);
             const faits = {
                 onglet: ONGLET,
                 code: fermeture ? fermeture.code : null,
                 en_ligne: navigator.onLine,
+                hors_ligne_s: horsLigne === null ? null : Math.round(horsLigne / 1000),
                 masque_s: masque === null ? null : Math.round(masque / 1000),
                 reseau_change: reseauChange,
                 type_reseau: (navigator.connection && navigator.connection.effectiveType) || null,
@@ -559,10 +592,25 @@ app_ui = ui.page_fillable(
               + '</div>';
             document.body.appendChild(boite);
             boite.querySelector('button').addEventListener('click', recharger);
-            // Sans réseau, recharger afficherait la page d'erreur du
-            // navigateur : on attend son retour. Seulement si une sauvegarde
-            // existe, sinon le rechargement effacerait le texte encore lisible.
-            if (sauvegardee) window.addEventListener('online', recharger, { once: true });
+            // Seulement si une sauvegarde existe : sinon le rechargement
+            // effacerait le texte encore lisible.
+            if (sauvegardee) rechargerDesQueJoignable();
+        };
+
+        // Sans réseau, recharger afficherait la page d'erreur du navigateur.
+        // On sonde donc /ping (réponse vide) et l'on recharge dès qu'il
+        // répond. Attendre l'événement « online » ne suffit pas : sur
+        // iPhone, il est déjà passé quand la coupure est détectée.
+        const rechargerDesQueJoignable = () => {
+            let essai = null;
+            const sonder = () => {
+                clearTimeout(essai);
+                fetch('ping', { cache: 'no-store' })
+                    .then((r) => { if (r.ok) recharger(); else essai = setTimeout(sonder, 5000); })
+                    .catch(() => { essai = setTimeout(sonder, 5000); });
+            };
+            window.addEventListener('online', sonder);
+            sonder();
         };
 
         $(document).on('shiny:disconnected', () => {
@@ -2397,6 +2445,20 @@ async def _servir_graphique(requete: Request) -> Response:
 
 app.starlette_app.router.routes.insert(
     0, Route("/graphique/{identifiant}.png", _servir_graphique, methods=["GET"])
+)
+
+
+# ── Sonde de joignabilité ────────────────────────────────────────────
+# Interrogée par la page après une coupure, toutes les 5 s, pour se
+# recharger dès que le serveur répond (voir rechargerDesQueJoignable).
+# Réponse vide : sur données mobiles, chaque essai doit coûter le moins
+# possible.
+async def _repondre_ping(requete: Request) -> Response:
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+app.starlette_app.router.routes.insert(
+    0, Route("/ping", _repondre_ping, methods=["GET"])
 )
 
 # ── plotly.js servi compressé, avec mise en cache longue ─────────────
