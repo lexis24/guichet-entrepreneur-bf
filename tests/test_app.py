@@ -563,3 +563,54 @@ class TestConfiguration:
     def test_toutes_les_thematiques_ont_une_cle_technique(self):
         for libelle, cle in config.THEMATIQUES.items():
             assert cle and " " not in cle, libelle
+
+
+# ── Cause des coupures de connexion ──────────────────────────────────
+class TestCauseCoupure:
+    @pytest.mark.parametrize(
+        "faits, cause",
+        [
+            ({"code": 1012, "en_ligne": True}, "redémarrage du serveur"),
+            ({"code": 1001, "en_ligne": True}, "redémarrage du serveur"),
+            ({"code": 1011, "en_ligne": True}, "(ping)"),
+            ({"code": 1006, "en_ligne": False}, "réseau coupé"),
+            ({"code": 1006, "en_ligne": True, "masque_s": 240}, "veille"),
+            ({"code": 1006, "en_ligne": True, "reseau_change": True}, "changement de réseau"),
+            ({"code": 1006, "en_ligne": True}, "coupure réseau passagère"),
+        ],
+    )
+    def test_cause_probable(self, faits, cause):
+        assert cause in app.decrire_coupure(faits)
+
+    def test_le_serveur_prime_sur_l_etat_du_navigateur(self):
+        """Un redémarrage reste un redémarrage, même onglet masqué."""
+        ligne = app.decrire_coupure({"code": 1012, "en_ligne": False, "masque_s": 600})
+        assert "redémarrage du serveur" in ligne
+
+    def test_details_lisibles(self):
+        ligne = app.decrire_coupure({
+            "code": 1006, "en_ligne": True, "masque_s": 300,
+            "type_reseau": "4g", "mobile": True,
+            "duree_session_s": 754, "retour_apres_s": 42,
+        })
+        for morceau in ("code 1006", "onglet masqué pendant 300 s", "réseau 4g",
+                        "mobile", "session de 12 min 34 s", "retour 42 s plus tard"):
+            assert morceau in ligne
+
+    @pytest.mark.parametrize(
+        "faits",
+        [
+            None, "texte", [], {},
+            {"code": "abc", "masque_s": True, "type_reseau": 5},
+            # json.loads (messages Shiny) accepte NaN et Infinity.
+            {"code": float("inf"), "masque_s": float("nan"), "duree_session_s": float("-inf")},
+        ],
+    )
+    def test_donnees_du_navigateur_douteuses(self, faits):
+        """Les faits viennent du client : rien ne doit lever d'exception."""
+        assert app.decrire_coupure(faits).startswith("Coupure")
+
+    def test_pas_de_fausse_ligne_de_journal(self):
+        """Un retour à la ligne venu du client ne doit pas forger une ligne."""
+        ligne = app.decrire_coupure({"code": 1006, "type_reseau": "4g\n[Connexion] FAUX"})
+        assert "\n" not in ligne and "FAUX" not in ligne

@@ -6,8 +6,10 @@ import asyncio
 import gzip
 import json
 import logging
+import math
 import os
 import re
+import shutil
 import threading
 import time
 from datetime import datetime
@@ -20,6 +22,7 @@ from chatlas import StreamController
 from dotenv import load_dotenv
 from google.oauth2.service_account import Credentials
 from shiny import App, Inputs, Outputs, Session, reactive, render, req, ui
+from shiny.bookmark import BookmarkState, RestoreState
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
@@ -118,6 +121,68 @@ class _Boite:
     def set(self, valeur):
         with self._verrou:
             self._valeur = valeur
+
+
+def decrire_coupure(faits) -> str:
+    """Résume une coupure de connexion en une ligne de journal.
+
+    Les faits viennent du navigateur, après coup : ils ne sont donc ni
+    garantis ni complets, et la cause annoncée reste « probable ».
+
+    Codes de fermeture du WebSocket :
+      1006 — fermeture brutale, sans échange : réseau coupé, onglet gelé
+             par le système, proxy ;
+      1011 — le serveur n'a plus reçu de réponse aux pings (uvicorn) ;
+      1001 / 1012 — arrêt ou redémarrage du serveur (le navigateur envoie
+             aussi 1001 en quittant la page, mais ces départs-là ne sont
+             pas notés : voir « JS : perte de connexion »).
+    """
+    if not isinstance(faits, dict):
+        return "Coupure signalée, détails illisibles"
+
+    def nombre(cle):
+        valeur = faits.get(cle)
+        if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
+            return None
+        # json.loads accepte NaN et Infinity : int() lèverait une exception.
+        return int(valeur) if math.isfinite(valeur) else None
+
+    code = nombre("code")
+    masque = nombre("masque_s")
+    en_ligne = faits.get("en_ligne") is not False
+
+    if code in (1001, 1012):
+        cause = "arrêt ou redémarrage du serveur"
+    elif code == 1011:
+        cause = "le serveur ne recevait plus de réponse du navigateur (ping)"
+    elif not en_ligne:
+        cause = "réseau coupé côté utilisateur"
+    elif masque is not None and masque >= 10:
+        cause = "onglet en arrière-plan ou appareil en veille"
+    elif faits.get("reseau_change") is True:
+        cause = "changement de réseau (Wi-Fi, données mobiles)"
+    else:
+        cause = "coupure réseau passagère ou proxy"
+
+    details = [f"code {code if code is not None else 'inconnu'}"]
+    details.append("en ligne" if en_ligne else "hors ligne")
+    if masque is not None:
+        details.append(f"onglet masqué pendant {masque} s")
+    if isinstance(faits.get("type_reseau"), str):
+        # Valeur libre venue du client : rien qui puisse forger une ligne de
+        # journal (retour à la ligne, caractères de contrôle).
+        reseau = re.sub(r"[^0-9a-z-]", "", faits["type_reseau"].lower())[:10]
+        if reseau:
+            details.append(f"réseau {reseau}")
+    details.append("mobile" if faits.get("mobile") is True else "ordinateur")
+    duree = nombre("duree_session_s")
+    if duree is not None:
+        details.append(f"session de {duree // 60} min {duree % 60} s")
+    retour = nombre("retour_apres_s")
+    if retour is not None:
+        details.append(f"retour {retour} s plus tard")
+
+    return f"Coupure — cause probable : {cause} ({', '.join(details)})"
 
 
 def _formater_sources(sources: list) -> str:
@@ -315,16 +380,154 @@ app_ui = ui.page_fillable(
         });
     """),
 
+    # ── JS : reprise de la conversation après une coupure ────────────────
+    # Après chaque réponse, le serveur enregistre la conversation (voir
+    # « Reprise de la conversation » dans server()) et transmet son
+    # identifiant, que le navigateur garde dans le sessionStorage de
+    # l'onglet. Il survit à un rechargement (coupure réseau) mais disparaît
+    # à la fermeture de l'onglet : sur un ordinateur partagé (cybercafé), la
+    # personne suivante ne retrouve pas la conversation. Un cookie « de
+    # session » ne convient pas : il vit jusqu'à la fermeture du NAVIGATEUR,
+    # et Chrome le conserve même au-delà avec « Reprendre là où vous en
+    # étiez ».
+    #
+    # Shiny ne sait restaurer une session qu'à partir de l'adresse
+    # (« ?_state_id_=… »), qu'il lit au démarrage. Ce script, exécuté AVANT
+    # lui, y glisse l'identifiant mémorisé, puis l'efface dès la session
+    # ouverte. L'adresse visible reste donc guichet.hakililab.com : la
+    # copier pour partager le site ne partage jamais une conversation.
+    ui.tags.script("""
+    (() => {
+        const CLE = 'gcReprise';
+
+        // sessionStorage peut être indisponible (navigation privée de
+        // certains navigateurs) : la reprise est alors simplement inactive.
+        const lire = () => {
+            try {
+                const id = sessionStorage.getItem(CLE);
+                return /^[0-9a-f]{16}$/.test(id || '') ? id : null;
+            } catch (e) { return null; }
+        };
+
+        window.gcReprise = {
+            memoriser: (id) => { try { sessionStorage.setItem(CLE, id); } catch (e) {} },
+            oublier: () => { try { sessionStorage.removeItem(CLE); } catch (e) {} },
+            existe: () => lire() !== null,
+        };
+
+        const id = lire();
+        const params = new URLSearchParams(location.search);
+        if (id && !params.has('_state_id_')) {
+            params.set('_state_id_', id);
+            history.replaceState(history.state, '',
+                location.pathname + '?' + params + location.hash);
+        }
+
+        $(document).one('shiny:sessioninitialized', () => {
+            const p = new URLSearchParams(location.search);
+            if (!p.has('_state_id_')) return;
+            p.delete('_state_id_');
+            const reste = p.toString();
+            history.replaceState(history.state, '',
+                location.pathname + (reste ? '?' + reste : '') + location.hash);
+        });
+    })();
+    """),
+
     # ── JS : perte de connexion ──────────────────────────────────────────
     # Un téléphone qui se met en veille, passe de la 4G au Wi-Fi ou change
     # d'application ferme la liaison avec le serveur. Shiny pose alors un
-    # voile gris SANS rien expliquer et ne se reconnecte pas (la
-    # reconnexion suppose un serveur capable de conserver la session, ce
-    # qui n'est pas le cas ici) : l'application semblait plantée.
+    # voile gris SANS rien expliquer et ne se reconnecte pas (Shiny for
+    # Python ne sait pas rattacher une nouvelle liaison à une session
+    # existante) : l'application semblait plantée. La conversation est
+    # restaurée au rechargement, jusqu'à la dernière réponse terminée.
+    #
+    # Le panneau se limite à « Connexion interrompue » ; la cause est écrite
+    # dans les journaux du serveur. Une liaison coupée ne peut plus rien
+    # transmettre : le navigateur note donc les faits au moment de la
+    # coupure (localStorage) et les envoie à la session suivante, dans
+    # l'input « gc_coupure » (voir _journaliser_coupure dans server()).
     ui.tags.script("""
     (() => {
         const CLE_DERNIERE_RECHARGE = 'gcDerniereRecharge';
         const DELAI_ENTRE_RECHARGES = 60000;   // garde-fou anti-boucle
+        const CLE_COUPURE = 'gcDerniereCoupure';
+
+        // ── Faits observés, pour le diagnostic de la coupure ──
+        const ouverture = Date.now();
+        let fermeture = null;                  // code du WebSocket fermé
+        let reseauChange = false;
+        // Quitter ou recharger la page ferme aussi la liaison (code 1001) :
+        // ce n'est pas une coupure, rien n'est noté.
+        let depart = false;
+        window.addEventListener('pagehide', () => { depart = true; });
+        if (navigator.connection && navigator.connection.addEventListener) {
+            navigator.connection.addEventListener('change', () => { reseauChange = true; });
+        }
+
+        // Au réveil d'un téléphone, l'onglet redevient visible AVANT que la
+        // coupure soit détectée : on garde donc la durée de la dernière mise
+        // en arrière-plan, pas seulement celle en cours.
+        let debutMasque = document.hidden ? Date.now() : null;
+        let dernierMasque = null;              // { duree, fin } en ms
+        document.addEventListener('visibilitychange', () => {
+            const maintenant = Date.now();
+            if (document.hidden) {
+                debutMasque = maintenant;
+            } else if (debutMasque !== null) {
+                dernierMasque = { duree: maintenant - debutMasque, fin: maintenant };
+                debutMasque = null;
+            }
+        });
+        const dureeMasque = (maintenant) => {
+            if (debutMasque !== null) return maintenant - debutMasque;
+            if (dernierMasque && maintenant - dernierMasque.fin < 15000) return dernierMasque.duree;
+            return null;
+        };
+
+        // Identifiant de l'onglet : localStorage est commun à tous les
+        // onglets, chacun ne transmet que ses propres coupures.
+        const ONGLET = (() => {
+            try {
+                let id = sessionStorage.getItem('gcOnglet');
+                if (!id) {
+                    id = Math.random().toString(36).slice(2, 10);
+                    sessionStorage.setItem('gcOnglet', id);
+                }
+                return id;
+            } catch (e) { return null; }
+        })();
+
+        const noterCoupure = () => {
+            if (depart) return;
+            const maintenant = Date.now();
+            const masque = dureeMasque(maintenant);
+            const faits = {
+                onglet: ONGLET,
+                code: fermeture ? fermeture.code : null,
+                en_ligne: navigator.onLine,
+                masque_s: masque === null ? null : Math.round(masque / 1000),
+                reseau_change: reseauChange,
+                type_reseau: (navigator.connection && navigator.connection.effectiveType) || null,
+                mobile: /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent),
+                duree_session_s: Math.round((maintenant - ouverture) / 1000),
+                horodatage: maintenant,
+            };
+            try { localStorage.setItem(CLE_COUPURE, JSON.stringify(faits)); } catch (e) {}
+        };
+
+        // Transmis par l'onglet coupé, ou par n'importe quel onglet au bout
+        // de 10 minutes (l'onglet coupé a sans doute été fermé).
+        $(document).on('shiny:sessioninitialized', () => {
+            let faits = null;
+            try { faits = JSON.parse(localStorage.getItem(CLE_COUPURE) || 'null'); } catch (e) {}
+            if (!faits) return;
+            const age = Date.now() - (Number(faits.horodatage) || 0);
+            if (faits.onglet !== ONGLET && age < 600000) return;
+            try { localStorage.removeItem(CLE_COUPURE); } catch (e) {}
+            faits.retour_apres_s = Math.round(age / 1000);
+            Shiny.setInputValue('gc_coupure', faits, { priority: 'event' });
+        });
 
         const conversationEntamee = () =>
             !!document.querySelector('#chat .shiny-chat-user-message');
@@ -337,12 +540,14 @@ app_ui = ui.page_fillable(
         };
 
         const recharger = () => {
+            depart = true;
             try { sessionStorage.setItem(CLE_DERNIERE_RECHARGE, String(Date.now())); } catch (e) {}
             location.reload();
         };
 
         const afficherPanneau = () => {
             if (document.getElementById('gc-deconnexion')) return;
+            const sauvegardee = window.gcReprise && gcReprise.existe();
             const boite = document.createElement('div');
             boite.id = 'gc-deconnexion';
             boite.className = 'gc-deconnexion';
@@ -350,17 +555,20 @@ app_ui = ui.page_fillable(
             boite.innerHTML =
                 '<div class="gc-deconnexion-boite">'
               + '<p class="gc-deconnexion-titre">Connexion interrompue</p>'
-              + '<p>La liaison avec le serveur a été perdue : mise en veille du '
-              + 'téléphone, changement de réseau ou coupure passagère.</p>'
-              + '<p class="gc-deconnexion-note">Rechargez la page pour continuer. '
-              + 'La conversation en cours repartira de zéro.</p>'
               + '<button type="button" class="gc-deconnexion-btn">Recharger la page</button>'
               + '</div>';
             document.body.appendChild(boite);
             boite.querySelector('button').addEventListener('click', recharger);
+            // Sans réseau, recharger afficherait la page d'erreur du
+            // navigateur : on attend son retour. Seulement si une sauvegarde
+            // existe, sinon le rechargement effacerait le texte encore lisible.
+            if (sauvegardee) window.addEventListener('online', recharger, { once: true });
         };
 
         $(document).on('shiny:disconnected', () => {
+            // Shiny traite la fermeture AVANT notre écouteur « close » : le
+            // code n'est connu qu'au tour suivant de la boucle d'événements.
+            setTimeout(noterCoupure, 0);
             // L'indicateur de frappe resterait allumé pour toujours.
             if (window.gcSetGenerating) { try { window.gcSetGenerating(false); } catch (e) {} }
             // Rien à perdre tant qu'aucune question n'a été posée : on
@@ -372,9 +580,14 @@ app_ui = ui.page_fillable(
             afficherPanneau();
         });
 
-        $(document).on('shiny:connected', () => {
+        $(document).on('shiny:connected', (e) => {
             const boite = document.getElementById('gc-deconnexion');
             if (boite) boite.remove();
+            if (e.socket) {
+                e.socket.addEventListener('close', (f) => {
+                    fermeture = { code: f.code };
+                });
+            }
         });
     })();
     """),
@@ -1268,13 +1481,21 @@ def server(input: Inputs, output: Outputs, session: Session):
     # ordinaire de l'assistant — avatar compris — comme avant.
     chat = ui.Chat(id="chat")
 
+    # Vrai quand la session reprend une conversation sauvegardée (voir
+    # « Reprise de la conversation »). Positionné avant le premier passage
+    # des effets : Shiny exécute la restauration en priorité.
+    conversation_restauree = _Boite(False)
+
     @reactive.effect
     async def _message_accueil():
         """Affiche l'accueil une seule fois, à l'ouverture de la session.
 
         L'effet ne dépend d'aucune valeur réactive : il s'exécute au premier
-        passage puis n'est plus jamais invalidé.
+        passage puis n'est plus jamais invalidé. Une conversation restaurée
+        contient déjà son message d'accueil.
         """
+        if conversation_restauree.get():
+            return
         await chat.append_message(MESSAGE_ACCUEIL)
     init_voice_dictation(
         input,
@@ -1329,6 +1550,17 @@ def server(input: Inputs, output: Outputs, session: Session):
     # quel aux tours suivants — au lieu de re-résumer les 3 derniers échanges
     # à chaque question.
     historique_rag = _Boite([])
+
+    # Échanges dont le résumé est encore en cours de calcul. La sauvegarde
+    # de la conversation intervient dès la fin de la réponse, avant ce
+    # résumé : ces échanges sont alors sauvegardés bruts et résumés de
+    # nouveau à la restauration. Le verrou garantit qu'un échange figure
+    # soit ici, soit dans historique_rag, jamais dans les deux.
+    echanges_en_cours = _Boite([])
+    # Incrémenté par « Nouveau chat » : un résumé qui arrive ensuite
+    # appartient à la conversation effacée et doit être ignoré.
+    generation_conversation = _Boite(0)
+    verrou_historique = threading.Lock()
 
     # Contrôleur d'interruption du flux (bouton « Arrêter »).
     # Réutilisable d'un flux à l'autre via .reset().
@@ -1660,6 +1892,11 @@ def server(input: Inputs, output: Outputs, session: Session):
         par réponse au lieu d'un appel par échange à chaque question.
         """
 
+        echange = {"question": question, "reponse": reponse}
+        with verrou_historique:
+            echanges_en_cours.set(echanges_en_cours.get() + [echange])
+            generation = generation_conversation.get()
+
         def _travail():
             try:
                 resume = resumer_reponse(reponse, question)
@@ -1667,11 +1904,118 @@ def server(input: Inputs, output: Outputs, session: Session):
                 logger.exception("Échec du résumé d'historique")
                 resume = reponse[:400]
 
-            courant = list(historique_rag.get())
-            courant.append({"question": question, "resume": resume})
-            historique_rag.set(courant[-config.HISTORY_MAX_EXCHANGES :])
+            with verrou_historique:
+                if generation_conversation.get() != generation:
+                    return  # « Nouveau chat » entre-temps
+                courant = list(historique_rag.get())
+                courant.append({"question": question, "resume": resume})
+                historique_rag.set(courant[-config.HISTORY_MAX_EXCHANGES :])
+                echanges_en_cours.set(
+                    [e for e in echanges_en_cours.get() if e is not echange]
+                )
 
         threading.Thread(target=_travail, daemon=True).start()
+
+    # ── Reprise de la conversation après une coupure ─────────────────
+    # Une coupure réseau ferme la liaison avec le serveur, et Shiny for
+    # Python ne sait pas reprendre la session : sans sauvegarde, la
+    # conversation était perdue. Après chaque réponse terminée, on enregistre
+    # sur le disque les messages affichés ET les tours du modèle (fournis par
+    # shinychat), ainsi que l'état propre à l'application ci-dessous. Le
+    # navigateur garde l'identifiant le temps de vie de l'onglet et le
+    # présente au rechargement suivant. Les sauvegardes de plus de 7 jours
+    # sont supprimées par une tâche cron sur le serveur.
+    #
+    # Sauvegarde déclenchée ici plutôt que par shinychat
+    # (bookmark_on="response") : shinychat écrirait l'identifiant dans
+    # l'adresse, et sauvegarderait aussi les sessions sans aucune question.
+    #
+    # Une session ne garde que sa sauvegarde la plus récente : chacune
+    # contient toute la conversation, les précédentes ne servent plus.
+    derniere_sauvegarde = _Boite(None)
+
+    # SÉCURITÉ — Shiny accepte aussi un état écrit DANS l'adresse
+    # (« ?_values_&chat--msgs=[…] »), quel que soit le mode de sauvegarde.
+    # Un lien piégé afficherait alors, sur notre domaine, une fausse
+    # conversation et de faux tours du modèle. Seul un état lu sur le disque
+    # (dossier connu) est accepté : les autres sont vidés ici, AVANT les
+    # hooks de shinychat, enregistrés juste après et qui reçoivent le même
+    # objet.
+    @session.bookmark.on_restore
+    def _refuser_etat_hors_serveur(etat: RestoreState):
+        if etat.dir is None:
+            etat.values.clear()
+
+    chat.enable_bookmarking(chat_model, bookmark_on=None)
+
+    @reactive.effect
+    @reactive.event(chat.messages, ignore_init=True)
+    async def _sauvegarder_conversation():
+        messages = chat.messages()
+        if not messages or messages[-1].get("role") != "assistant":
+            return
+        if not any(m.get("role") == "user" for m in messages):
+            return  # accueil seul : rien à reprendre
+        # Aucun champ de saisie dans la sauvegarde : le formulaire de contact
+        # contient des adresses e-mail et celui des suggestions des pièces
+        # jointes. Seul le chat est utile à la reprise.
+        session.bookmark.exclude = dir(input)
+        await session.bookmark()
+
+    @session.bookmark.on_bookmark
+    def _sauver_etat_application(etat: BookmarkState):
+        with verrou_historique:
+            etat.values["gc_historique_rag"] = list(historique_rag.get())
+            etat.values["gc_echanges_en_cours"] = list(echanges_en_cours.get())
+        with reactive.isolate():
+            etat.values["gc_dernier_mode"] = dernier_mode.get()
+            etat.values["gc_thematiques"] = list(input.thematiques() or [])
+
+    @session.bookmark.on_bookmarked
+    async def _transmettre_identifiant(url: str):
+        trouve = re.search(r"_state_id_=([0-9a-f]{16})", url)
+        if not trouve:
+            return
+        identifiant = trouve.group(1)
+        precedente = derniere_sauvegarde.get()
+        derniere_sauvegarde.set(identifiant)
+        if precedente != identifiant:
+            _supprimer_sauvegarde(precedente)
+        await session.send_custom_message(
+            "eval_js",
+            {"code": f"window.gcReprise && gcReprise.memoriser({json.dumps(identifiant)});"},
+        )
+
+    # ── Cause des coupures de connexion ──────────────────────────────
+    # Transmise par le navigateur à la session qui suit la coupure (voir
+    # « JS : perte de connexion »). Une coupure dont l'utilisateur ne
+    # revient jamais n'est donc pas journalisée.
+    @reactive.effect
+    @reactive.event(input.gc_coupure)
+    def _journaliser_coupure():
+        print(f"[Connexion] {decrire_coupure(input.gc_coupure())}")
+
+    @session.bookmark.on_restore
+    async def _restaurer_etat_application(etat: RestoreState):
+        if f"{chat.id}--msgs" not in etat.values:
+            # Sauvegarde expirée ou introuvable (voir _dossier_lecture) : la
+            # session démarre à neuf et le navigateur oublie l'identifiant.
+            await session.send_custom_message(
+                "eval_js", {"code": "window.gcReprise && gcReprise.oublier();"}
+            )
+            return
+
+        conversation_restauree.set(True)
+        # Remplacée (donc supprimée) à la prochaine sauvegarde.
+        derniere_sauvegarde.set(etat.dir.name)
+        with verrou_historique:
+            historique_rag.set(etat.values.get("gc_historique_rag") or [])
+        dernier_mode.set(normaliser_mode(etat.values.get("gc_dernier_mode")))
+        themes = etat.values.get("gc_thematiques") or []
+        if themes:
+            ui.update_selectize("thematiques", selected=themes, session=session)
+        for echange in etat.values.get("gc_echanges_en_cours") or []:
+            _memoriser_echange(echange["question"], echange["reponse"])
 
     # ── Panneau interactif ────────────────────────────────────────
     # Élément affiché : {"id": ..., "spec": ...}. La spécification est lue
@@ -1951,7 +2295,12 @@ def server(input: Inputs, output: Outputs, session: Session):
         await chat.clear_messages()
         chat_model.set_turns([])
 
-        historique_rag.set([])
+        with verrou_historique:
+            historique_rag.set([])
+            echanges_en_cours.set([])
+            generation_conversation.set(generation_conversation.get() + 1)
+        _supprimer_sauvegarde(derniere_sauvegarde.get())
+        derniere_sauvegarde.set(None)
         _oublier_derniere_ligne()
         dernier_mode.set(_mode_actif())
 
@@ -1966,15 +2315,70 @@ def server(input: Inputs, output: Outputs, session: Session):
         )
         await chat.append_message(MESSAGE_ACCUEIL)
         await _basculer_generation(False)
-        # Conversation vide : rien à noter.
+        # Conversation vide : rien à noter, et un rechargement ne doit pas
+        # faire revenir celle qu'on vient d'effacer.
         await session.send_custom_message(
-            "eval_js", {"code": "window.gcNote && gcNote.masquer();"}
+            "eval_js",
+            {"code": "window.gcNote && gcNote.masquer();"
+                     "window.gcReprise && gcReprise.oublier();"},
         )
 
     #  Gestionnaire de suggestions
 
 
-app = App(app_ui, server, static_assets={"": str(Path(__file__).parent / "www")})
+# ── Sauvegardes des conversations (voir « Reprise de la conversation ») ──
+# Dossier fixé ici plutôt que relatif au répertoire courant (défaut de
+# Shiny) : docker-compose le monte en volume pour qu'il survive aux
+# redéploiements, et la tâche cron de nettoyage le vise.
+DOSSIER_SAUVEGARDES = Path(__file__).parent / "shiny_bookmarks"
+_SAUVEGARDE_VIDE = DOSSIER_SAUVEGARDES / "_vide"
+# Format des identifiants produits par Shiny (8 octets aléatoires).
+_ID_SAUVEGARDE = re.compile(r"[0-9a-f]{16}")
+
+
+def _supprimer_sauvegarde(identifiant) -> None:
+    if isinstance(identifiant, str) and _ID_SAUVEGARDE.fullmatch(identifiant):
+        shutil.rmtree(DOSSIER_SAUVEGARDES / identifiant, ignore_errors=True)
+
+
+async def _dossier_ecriture(identifiant: str) -> Path:
+    dossier = DOSSIER_SAUVEGARDES / identifiant
+    dossier.mkdir(parents=True, exist_ok=True)
+    return dossier
+
+
+async def _dossier_lecture(identifiant: str) -> Path:
+    """Dossier d'une sauvegarde, ou une sauvegarde VIDE à défaut.
+
+    L'identifiant vient de l'adresse, donc du client : seul le format produit
+    par Shiny (16 caractères hexadécimaux) est accepté, ce qui interdit tout
+    « ../ ». Une sauvegarde supprimée par le nettoyage n'est pas une erreur :
+    Shiny afficherait sinon un message technique en anglais à l'utilisateur.
+    La sauvegarde vide fait démarrer une session normale.
+    """
+    dossier = DOSSIER_SAUVEGARDES / identifiant
+    if _ID_SAUVEGARDE.fullmatch(identifiant) and (dossier / "input.json").exists():
+        return dossier
+    _SAUVEGARDE_VIDE.mkdir(parents=True, exist_ok=True)
+    vide = _SAUVEGARDE_VIDE / "input.json"
+    if not vide.exists():
+        vide.write_text("{}", encoding="utf-8")
+    return _SAUVEGARDE_VIDE
+
+
+def _page(requete: Request):
+    """Shiny exige une fonction dès que les sauvegardes sont activées."""
+    return app_ui
+
+
+app = App(
+    _page,
+    server,
+    static_assets={"": str(Path(__file__).parent / "www")},
+    bookmark_store="server",
+)
+app.set_bookmark_save_dir_fn(_dossier_ecriture)
+app.set_bookmark_restore_dir_fn(_dossier_lecture)
 
 
 # ── Images des graphiques affichés dans le chat ──────────────────────

@@ -511,6 +511,28 @@ docker compose build --no-cache
 docker compose up -d
 ```
 
+#### Sauvegardes des conversations
+
+Après chaque réponse, la conversation est enregistrée dans `shiny_bookmarks/`
+(messages affichés, mémoire du modèle, historique de recherche). Le navigateur
+en garde l'identifiant dans le `sessionStorage` de l'onglet : après une
+coupure réseau, le rechargement de la page restaure la conversation ; à la
+fermeture de l'onglet, l'identifiant disparaît, et la personne suivante sur un
+ordinateur partagé ne retrouve rien. Aucun champ de formulaire n'est
+sauvegardé. L'identifiant n'apparaît jamais dans l'adresse affichée.
+
+Le dossier est monté en volume par `docker-compose.yml` pour survivre aux
+redéploiements. Chaque session ne garde que sa sauvegarde la plus récente, et
+« Nouveau chat » supprime la sienne ; restent celles des onglets abandonnés,
+qu'une tâche cron supprime au bout de 7 jours. Sur téléphone, un onglet peut
+rester ouvert des semaines ; au-delà, la conversation repart simplement de
+zéro. Le conteneur écrit ces dossiers en tant que root : la tâche doit donc
+être dans la crontab de root. Sur le serveur, `sudo crontab -e`, puis :
+
+```
+0 3 * * * find /chemin/du/depot/shiny_bookmarks -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +
+```
+
 #### Pourquoi ces trois fichiers sont ce qu'ils sont
 
 - **`.dockerignore`** : sans lui, `COPY . .` embarquait `.env` dans une couche

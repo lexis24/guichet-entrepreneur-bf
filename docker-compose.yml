@@ -21,10 +21,15 @@ services:
       - .env
 
     volumes:
-      # Pièces jointes du formulaire « Suggérer un document » : seul chemin
-      # écrit par l'application à l'exécution. Le volume les préserve d'une
-      # reconstruction à l'autre.
+      # Pièces jointes du formulaire « Suggérer un document ». Le volume les
+      # préserve d'une reconstruction à l'autre.
       - ./uploads:/app/uploads
+
+      # Sauvegardes des conversations, pour les reprendre après une coupure
+      # réseau. Sans volume, un redéploiement les effacerait toutes. Une
+      # tâche cron du serveur supprime celles de plus de 7 jours (voir le
+      # README, section Déploiement).
+      - ./shiny_bookmarks:/app/shiny_bookmarks
 
       # NOTE : le montage `./www:/app/www:ro` a été retiré. Les fichiers
       # statiques sont déjà dans l'image, et le montage créait deux sources de

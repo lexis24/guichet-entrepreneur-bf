@@ -35,9 +35,11 @@ data/
 downloads/
 logs/
 
-# uploads/ est monté en volume par docker-compose : son contenu doit persister
-# entre deux reconstructions, donc ne pas être figé dans l'image.
+# uploads/ et shiny_bookmarks/ sont montés en volume par docker-compose :
+# leur contenu doit persister entre deux reconstructions, donc ne pas être
+# figé dans l'image.
 uploads/
+shiny_bookmarks/
 
 # ── Développement ────────────────────────────────────────────────────
 tests/
