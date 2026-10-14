@@ -149,17 +149,26 @@ def decrire_coupure(faits) -> str:
 
     code = nombre("code")
     masque = nombre("masque_s")
-    # Sur iPhone, la coupure n'est souvent détectée qu'au RETOUR du réseau :
-    # « en_ligne » vaut alors true. hors_ligne_s garde la durée de la
-    # dernière perte de réseau observée juste avant la détection.
+    # navigator.onLine (« en_ligne », « hors_ligne_s ») n'est pas fiable :
+    # sur iPhone, il reste vrai sans réseau (constaté en production le
+    # 2026-10-14). La preuve fiable vient des sondes /ping lancées après la
+    # coupure : un échec réseau (injoignable_s) prouve une perte de réseau,
+    # une erreur HTTP (serveur_hs_s) prouve au contraire que le réseau
+    # fonctionnait et que le serveur ou le proxy ne répondait pas. Un
+    # serveur arrêté brutalement (sans code 1012) donne aussi injoignable_s :
+    # les logs montrent alors son redémarrage.
     hors_ligne = nombre("hors_ligne_s")
+    injoignable = nombre("injoignable_s")
+    serveur_hs = nombre("serveur_hs_s")
     en_ligne = faits.get("en_ligne") is not False
 
     if code in (1001, 1012):
         cause = "arrêt ou redémarrage du serveur"
     elif code == 1011:
         cause = "le serveur ne recevait plus de réponse du navigateur (ping)"
-    elif not en_ligne or hors_ligne is not None:
+    elif serveur_hs is not None:
+        cause = "serveur ou proxy en panne (le réseau de l'utilisateur fonctionnait)"
+    elif not en_ligne or hors_ligne is not None or injoignable is not None:
         cause = "réseau coupé côté utilisateur"
     elif masque is not None and masque >= 10:
         cause = "onglet en arrière-plan ou appareil en veille"
@@ -172,6 +181,10 @@ def decrire_coupure(faits) -> str:
     details.append("en ligne à la détection" if en_ligne else "hors ligne à la détection")
     if hors_ligne is not None:
         details.append(f"réseau perdu pendant {hors_ligne} s")
+    if injoignable is not None:
+        details.append(f"serveur injoignable pendant {injoignable} s")
+    if serveur_hs is not None:
+        details.append(f"serveur en erreur pendant {serveur_hs} s")
     if masque is not None:
         details.append(f"onglet masqué pendant {masque} s")
     if isinstance(faits.get("type_reseau"), str):
@@ -471,11 +484,12 @@ app_ui = ui.page_fillable(
             navigator.connection.addEventListener('change', () => { reseauChange = true; });
         }
 
-        // Sur iPhone, la coupure n'est souvent détectée qu'au RETOUR du
-        // réseau : navigator.onLine est alors de nouveau vrai. On garde donc
-        // la durée de la dernière perte de réseau. L'indicateur est aussi
-        // relu toutes les 2 s, les événements online/offline n'étant pas
-        // émis de façon fiable par tous les navigateurs mobiles.
+        // Durée de la dernière perte de réseau signalée par le navigateur,
+        // gardée même si la coupure est détectée après le retour du réseau.
+        // L'indicateur est relu toutes les 2 s, les événements
+        // online/offline n'étant pas émis par tous les navigateurs. Il reste
+        // peu fiable (sur iPhone, onLine reste vrai sans réseau) : la preuve
+        // fiable vient des sondes /ping (voir sonderServeur).
         let debutHorsLigne = navigator.onLine === false ? Date.now() : null;
         let dernierHorsLigne = null;           // { duree, fin } en ms
         const passerHorsLigne = () => {
@@ -541,12 +555,37 @@ app_ui = ui.page_fillable(
                 hors_ligne_s: horsLigne === null ? null : Math.round(horsLigne / 1000),
                 masque_s: masque === null ? null : Math.round(masque / 1000),
                 reseau_change: reseauChange,
+                ...champsEchecs(),
                 type_reseau: (navigator.connection && navigator.connection.effectiveType) || null,
                 mobile: /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent),
                 duree_session_s: Math.round((maintenant - ouverture) / 1000),
                 horodatage: maintenant,
             };
             try { localStorage.setItem(CLE_COUPURE, JSON.stringify(faits)); } catch (e) {}
+        };
+
+        // Échecs des sondes /ping après la coupure, par nature : « reseau »
+        // (fetch impossible, donc pas de réseau) ou « serveur » (réponse
+        // HTTP en erreur, donc réseau présent mais serveur ou proxy en
+        // panne). Durée du premier au dernier échec, par pas de 5 s.
+        const echecs = { reseau: null, serveur: null };
+        const champsEchecs = () => ({
+            injoignable_s: echecs.reseau ? echecs.reseau.duree_s : null,
+            serveur_hs_s: echecs.serveur ? echecs.serveur.duree_s : null,
+        });
+        const noterEchec = (nature) => {
+            const maintenant = Date.now();
+            const e = echecs[nature] || (echecs[nature] = { debut: maintenant, duree_s: 0 });
+            e.duree_s = Math.round((maintenant - e.debut) / 1000);
+            // Les faits déjà notés sont complétés, pour qu'un rechargement à
+            // la main en cours de coupure conserve ce qui a été observé.
+            try {
+                const faits = JSON.parse(localStorage.getItem(CLE_COUPURE) || 'null');
+                if (faits && faits.onglet === ONGLET) {
+                    Object.assign(faits, champsEchecs());
+                    localStorage.setItem(CLE_COUPURE, JSON.stringify(faits));
+                }
+            } catch (err) {}
         };
 
         // Transmis par l'onglet coupé, ou par n'importe quel onglet au bout
@@ -592,22 +631,35 @@ app_ui = ui.page_fillable(
               + '</div>';
             document.body.appendChild(boite);
             boite.querySelector('button').addEventListener('click', recharger);
-            // Seulement si une sauvegarde existe : sinon le rechargement
-            // effacerait le texte encore lisible.
-            if (sauvegardee) rechargerDesQueJoignable();
+            // Rechargement automatique seulement si une sauvegarde existe :
+            // sinon il effacerait le texte encore lisible. Les sondes
+            // tournent dans tous les cas, pour le diagnostic.
+            sonderServeur(sauvegardee);
         };
 
         // Sans réseau, recharger afficherait la page d'erreur du navigateur.
-        // On sonde donc /ping (réponse vide) et l'on recharge dès qu'il
-        // répond. Attendre l'événement « online » ne suffit pas : sur
-        // iPhone, il est déjà passé quand la coupure est détectée.
-        const rechargerDesQueJoignable = () => {
+        // On sonde donc /ping (réponse vide) toutes les 5 s, et l'on recharge
+        // dès qu'il répond. L'événement « online » ne suffit pas : sur
+        // iPhone, il n'est pas émis de façon fiable. Il déclenche seulement
+        // une sonde immédiate quand il arrive.
+        const sonderServeur = (rechargerEnsuite) => {
             let essai = null;
             const sonder = () => {
                 clearTimeout(essai);
                 fetch('ping', { cache: 'no-store' })
-                    .then((r) => { if (r.ok) recharger(); else essai = setTimeout(sonder, 5000); })
-                    .catch(() => { essai = setTimeout(sonder, 5000); });
+                    .then((r) => {
+                        if (!r.ok) {
+                            noterEchec('serveur');
+                            essai = setTimeout(sonder, 5000);
+                            return;
+                        }
+                        window.removeEventListener('online', sonder);
+                        if (rechargerEnsuite) recharger();
+                    })
+                    .catch(() => {
+                        noterEchec('reseau');
+                        essai = setTimeout(sonder, 5000);
+                    });
             };
             window.addEventListener('online', sonder);
             sonder();
@@ -2450,7 +2502,7 @@ app.starlette_app.router.routes.insert(
 
 # ── Sonde de joignabilité ────────────────────────────────────────────
 # Interrogée par la page après une coupure, toutes les 5 s, pour se
-# recharger dès que le serveur répond (voir rechargerDesQueJoignable).
+# recharger dès que le serveur répond (voir sonderServeur).
 # Réponse vide : sur données mobiles, chaque essai doit coûter le moins
 # possible.
 async def _repondre_ping(requete: Request) -> Response:

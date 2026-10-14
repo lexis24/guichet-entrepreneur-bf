@@ -577,8 +577,14 @@ class TestCauseCoupure:
             ({"code": 1006, "en_ligne": True, "masque_s": 240}, "veille"),
             ({"code": 1006, "en_ligne": True, "reseau_change": True}, "changement de réseau"),
             ({"code": 1006, "en_ligne": True}, "coupure réseau passagère"),
-            # iPhone : coupure détectée au RETOUR du réseau.
+            # Coupure détectée au RETOUR du réseau.
             ({"code": 1006, "en_ligne": True, "hors_ligne_s": 60}, "réseau coupé"),
+            # iPhone : onLine reste vrai sans réseau, seules les sondes /ping
+            # échouent (constaté en production).
+            ({"code": 1006, "en_ligne": True, "injoignable_s": 540}, "réseau coupé"),
+            ({"code": 1006, "en_ligne": True, "injoignable_s": 0}, "réseau coupé"),
+            # Réponse HTTP en erreur : le réseau fonctionnait.
+            ({"code": 1006, "en_ligne": True, "serveur_hs_s": 30}, "serveur ou proxy en panne"),
         ],
     )
     def test_cause_probable(self, faits, cause):
@@ -591,6 +597,14 @@ class TestCauseCoupure:
         assert "réseau coupé" in ligne
         assert "en ligne à la détection" in ligne
         assert "réseau perdu pendant 45 s" in ligne
+
+    def test_erreur_serveur_prime_sur_l_etat_du_reseau(self):
+        """Une réponse HTTP prouve que le réseau de l'utilisateur fonctionnait."""
+        ligne = app.decrire_coupure({"code": 1006, "en_ligne": False,
+                                     "injoignable_s": 10, "serveur_hs_s": 25})
+        assert "serveur ou proxy en panne" in ligne
+        assert "serveur injoignable pendant 10 s" in ligne
+        assert "serveur en erreur pendant 25 s" in ligne
 
     def test_route_ping_vide_et_non_mise_en_cache(self):
         """Sondée après une coupure, sur données mobiles : réponse vide."""
